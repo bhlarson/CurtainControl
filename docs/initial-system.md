@@ -1,6 +1,6 @@
 # Run the initial system
 
-This implements the specification's Overall System Definition, before Phase 1. It serves a basic browser page, loads YAML settings, exposes GET/PUT `/config`, and writes UTC runtime logs. Serial, SDN, Controller, simulation, scheduling, weather, and diagnostic reporting are added in their numbered phases. Existing module source is retained but is not constructed or imported by this application. Browser authentication is deferred.
+This implements the specification's Overall System Definition, before Milestone 1. It serves a basic browser page, loads YAML settings, exposes GET/PUT `/config`, and writes UTC runtime logs. Serial, SDN, Controller, simulation, scheduling, weather, and diagnostic reporting are added in their numbered milestones. Existing module source is retained but is not constructed or imported by this application. Browser authentication is deferred.
 
 Use Python 3.11 or later. Create a virtual environment and install the initial dependencies:
 
@@ -24,7 +24,7 @@ cp config.example.yaml config.yaml
 .venv/bin/python curtain_control.py --config config.yaml --log-file runtime.log
 ```
 
-Use `requirements.txt` instead for runtime-only installation. `requirements-future.txt` preserves dependencies needed by later phases; the initial application does not require them. The initial system does not read `creds.yaml`, even if `--credentials` names a missing file, because no providers are enabled. `creds.example.yaml` contains only placeholders for future use.
+Use `requirements.txt` instead for runtime-only installation. `requirements-future.txt` preserves dependencies needed by later milestones; the initial application does not require them. The initial system does not read `creds.yaml`, even if `--credentials` names a missing file, because no providers are enabled. `creds.example.yaml` contains only placeholders for future use.
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The page fetches `/config`, displays the configured title, and reports readiness. Stop with Ctrl+C. The current checkout defaults to `config/config.yaml`, `creds.yaml`, and `log/log.yaml`; `--config`, `--credentials`, and `--log-file` override them. The specification's production destinations are under `/etc/curtain-control/`; supply those paths explicitly for production. The last path is a log destination, despite its YAML extension. The listener uses `web.host` and `web.port` from YAML, not the existing host/port/reload parser flags.
 

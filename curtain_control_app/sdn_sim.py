@@ -19,7 +19,7 @@ from pydantic import (BaseModel, ConfigDict, Field, field_serializer, field_vali
                       model_validator)
 
 from clock import Clock, SystemClock
-from config import (GroupConfig, MotorConfig, SimScenario, SimulationConfig, atomic_write_text,
+from .config import (GroupConfig, MotorConfig, SimScenario, SimulationConfig, atomic_write_text,
                     config_fingerprint)
 from models import SdnTransportError
 
@@ -566,7 +566,7 @@ def recorder_for(config: Any, backend: Literal["real", "simulated"], clock: Cloc
     sdn = config.sdn
     if not sdn.recording.enabled:
         return None
-    from config import resolve_path
+    from .config import resolve_path
 
     sim = sdn.simulation if backend == "simulated" else None
     return SdnRecorder(backend, clock, profile, config_fingerprint(config), seed=sim.seed if sim else None,

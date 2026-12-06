@@ -6,10 +6,10 @@ import sys
 from fastapi.testclient import TestClient
 import pytest
 
-import config
 import curtain_control
-from config import InitialSettings, load_config, write_config_atomic
 from curtain_control import StartupError, create_app
+from curtain_control_app import config
+from curtain_control_app.config import InitialSettings, load_config, write_config_atomic
 
 
 @pytest.fixture
@@ -101,16 +101,16 @@ def test_case04_lifespan_logs_utc_and_closes_file(tmp_path):
 
 def test_case01_imports_do_not_require_future_dependencies(tmp_path):
     script = '''
-import builtins
-blocked = {'controller', 'serial_interface', 'sdn_api', 'sdn_sim', 'serial',
-           'croniter', 'astral', 'ephem', 'httpx', 'sqlite3', 'mysql'}
-original = builtins.__import__
-def guarded(name, *args, **kwargs):
-    if name.split('.')[0] in blocked:
-        raise AssertionError('future dependency imported: ' + name)
-    return original(name, *args, **kwargs)
-builtins.__import__ = guarded
-from config import InitialSettings
+import sys
+blocked = {'curtain_control_app.controller', 'curtain_control_app.serial_interface',
+           'curtain_control_app.sdn_api', 'curtain_control_app.sdn_sim',
+           'serial', 'croniter', 'astral', 'ephem', 'httpx', 'sqlite3', 'mysql'}
+class Guard:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in blocked:
+            raise AssertionError('future dependency imported: ' + fullname)
+sys.meta_path.insert(0, Guard())
+from curtain_control_app.config import InitialSettings
 from curtain_control import create_app
 create_app(InitialSettings())
 print('initial imports isolated')

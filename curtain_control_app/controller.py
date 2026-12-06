@@ -16,10 +16,11 @@ from typing import Any, Literal, Optional
 from pydantic import field_validator, model_validator
 
 from clock import Clock, SystemClock
-from config import Inventory, MonitoringConfig, Percent
 from models import (FrozenModel, MemberRef, MovementRequest, SdnTimeoutError, SdnTransportError,
                     SdnValidationError)
-from sdn_api import MotorFeedback, SdnApi, SdnFeedbackEvent, SdnLinkEvent
+
+from .config import Inventory, MonitoringConfig, Percent
+from .sdn_api import MotorFeedback, SdnApi, SdnFeedbackEvent, SdnLinkEvent
 
 Health = Literal["unknown", "online", "stale", "offline"]
 Validity = Literal["unknown", "fresh", "stale"]

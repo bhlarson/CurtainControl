@@ -3,8 +3,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import yaml
 
-import config
-from config import (ConfigError, InitialSettings, load_config, load_credentials,
+from curtain_control_app import config
+from curtain_control_app.config import (ConfigError, InitialSettings, load_config, load_credentials,
                     normalize_sdn_address, utc_timestamp, write_config_atomic)
 
 

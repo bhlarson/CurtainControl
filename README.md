@@ -1,6 +1,8 @@
 # CurtainControl initial Python system
 
-The initial FastAPI system is implemented. See [setup and API instructions](docs/initial-system.md) and the [four-iteration PACR implementation report](curtain_control_implementation.md). The seven numbered development phases are not yet accepted; the latest initial-system verification passed 31 tests.
+The initial FastAPI system is implemented. See [setup and API instructions](docs/initial-system.md) and the [four-iteration PACR implementation report](curtain_control_implementation.md). The seven numbered development milestones are not yet accepted; the latest initial-system verification passed 31 tests.
+
+Start with the [program specification](curtain_control_spec.md) and [documentation index](docs/README.md). See the [milestones and tasks index](docs/milestones.md) for the seven-milestone roadmap and [HUMANS.md](HUMANS.md) for collaboration and defaults.
 
 The instructions below describe the retained legacy Node.js system.
 

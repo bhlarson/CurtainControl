@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from config import ConfigError, InitialSettings, load_config, write_config_atomic
+from curtain_control_app.config import ConfigError, InitialSettings, load_config, write_config_atomic
 
 # DEFAULT_CONFIG = Path("/etc/curtain-control/config.yaml")
 # DEFAULT_CREDENTIALS = Path("/etc/curtain-control/creds.yaml")

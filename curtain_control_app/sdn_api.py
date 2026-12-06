@@ -13,10 +13,11 @@ from pydantic import (BaseModel, ConfigDict, Field, field_serializer, field_vali
                       model_validator)
 
 from clock import Clock, SystemClock
-from config import SdnConfig
 from models import (MovementRequest, SdnError, SdnFrameError, SdnTimeoutError,  # noqa: F401
                     SdnTransportError, SdnValidationError)
-from sdn_sim import SdnRecorder, SdnSim, SdnTrace
+
+from .config import SdnConfig
+from .sdn_sim import SdnRecorder, SdnSim, SdnTrace
 
 MSG_OVERHEAD = 11
 MAX_FRAME_LENGTH = 32

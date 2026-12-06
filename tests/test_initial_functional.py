@@ -12,7 +12,7 @@ from urllib.request import urlopen
 import httpx
 import pytest
 
-from config import load_config, write_config_atomic
+from curtain_control_app.config import load_config, write_config_atomic
 from examples.initial_system import run_example
 
 

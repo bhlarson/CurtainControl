@@ -13,8 +13,8 @@ from tempfile import TemporaryDirectory
 
 from fastapi.testclient import TestClient
 
-from config import load_config
 from curtain_control import create_app, main as server_main
+from curtain_control_app.config import load_config
 
 
 def run_example(work_dir: Path) -> dict[str, str]:

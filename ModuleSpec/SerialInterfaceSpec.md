@@ -1,7 +1,10 @@
+<a id="module-specification"></a>
+
 # SerialInterface
-- Date: 2026-11-01. 
-- Status: specification defined; examples and module acceptance are not verified by this documentation change.
-- Implementation module: [serial_interface.py](../serial_interface.py). 
+- Original specification date: 2026-11-01.
+- Scope and assignment: [Milestone 1](../docs/curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client), [M1-serial-interface](../docs/work/m1-serial-interface.md) (Brad Larson).
+- Review status: this revision is pending review. SI01-SI04 are implemented and pass through the production transport. The SI06 harness is implemented and opt-in; no approved rig was available to run it. Verification status is recorded under [Acceptance checks](#acceptance-checks).
+- Implementation module: [serial_interface.py](../curtain_control_app/serial_interface.py).
 
 ## Description
 
@@ -9,10 +12,10 @@
 
 It does not load configuration or credentials, parse SDN messages, resolve motor/group addresses, verify movement, retry commands, or implement controller policy, HTTP, scheduling, or simulation. A successful write means transmission to the driver, not motor movement or completion.
 
-## Behavior
+## Interface
 
-### Settings and Connection
-Parameter defined behavior with default values listed where applicable.
+### Settings and connection
+
 The caller supplies validated serial settings; configuration-file access remains in the application's configuration boundary. Construction performs no device access and starts no tasks.
 
 
@@ -39,11 +42,9 @@ Use an isolated two-wire USB-to-RS485 adapter wired according to the adapter and
 6. Cancelling a coroutine does not prove a driver write was physically prevented. If transmission may have begun, its outcome is indeterminate; callers must not infer motor state or blindly replay it. Cleanup must still release the driver. Test close/cancellation races explicitly.
 7. Open/read/write failures raise `SdnTransportError` or the shared typed transport-error equivalent. Error messages must not expose credentials or unnecessarily reveal internal exception details. Cleanup failure must be observable in acceptance evidence, not reported as successful cleanup.
 
-SDN bus-idle detection, the conservative minimum 100 ms between master requests, reply matching, query serialization, and incomplete-frame handling belong to `SdnApi`. The transport's write lock prevents interleaving but does not establish bus-idle compliance. A complete driver write is necessary but does not by itself prove the physical inter-character gap is below 1 ms; real-driver/line evidence is required. Phase 1 diagnostic callers must respect the same installation timing constraints.
+SDN bus-idle detection, the conservative minimum 100 ms between master requests, reply matching, query serialization, and incomplete-frame handling belong to `SdnApi`. The transport's write lock prevents interleaving but does not establish bus-idle compliance. A complete driver write is necessary but does not by itself prove the physical inter-character gap is below 1 ms; real-driver/line evidence is required. Milestone 1 diagnostic callers must respect the same installation timing constraints.
 
-## Interface
-
-### Public Contract and Method Examples
+### Public contract
 
 The examples use the `transport`, `settings`, and fake-driver fixture from the embedded program below. They describe required behavior; the Validation section states the evidence still required.
 
@@ -51,12 +52,19 @@ The examples use the `transport`, `settings`, and fake-driver fixture from the e
 |---|---|---|---|---|
 | `SerialInterface(settings, serial_factory=None)` | Validated port/serial settings and optional driver factory; returns an unopened instance. | No driver, file, provider, or task access during construction. | `transport = SerialInterface(settings, serial_factory=factory)` | SI01; EX01-F01. |
 | `is_open` | Read-only Boolean connection indicator. | An open driver is not proof that a motor is reachable. | `assert not transport.is_open` before open; `assert transport.is_open` after open. | SI01/SI04; EX01-F01. |
+| `effective_settings` | Read-only snapshot of the settings reported by the current adapter and verified during `open()`. Reading it does not perform driver I/O. | `None` before successful open, after a failed open, and after close; never return stale settings from a previous connection. | After `open()`, inspect the snapshot; after `close()`, assert it is `None`. | SI01/SI04/SI06. |
 | `await open() -> None` | Opens the configured driver with validated settings. | Typed transport error on driver initialization or effective-setting mismatch; no leaked handle. | `await transport.open()` | SI01/SI04; EX01-F01 and EX01-F03. |
 | `await read() -> bytes` | Returns the next nonempty raw chunk without protocol interpretation. | Typed error for closed/disconnected driver; cancellation propagates. | `first = await asyncio.wait_for(transport.read(), timeout=1.0)` | SI03/SI04; EX01-F01/F04. |
 | `await write(data: bytes) -> None` | Writes one complete supplied sequence; no movement-result object. | Typed error on closed port, short write, driver failure, or timeout; no automatic resend. | `await transport.write(b"\x12\x34")` on the fake only. | SI02/SI04; EX01-F01/F02. |
 | `await close() -> None` | Closes/releases the adapter and terminates pending work as specified above. | Repeated close is harmless; cleanup outcome must be recorded. | `finally: await transport.close()` | SI04/SI06; every example. |
 
-An injected driver factory accepts pyserial-style keyword arguments (`port`, `baudrate`, `bytesize`, `parity`, `stopbits`, `timeout`, `write_timeout`, `xonxoff`, `rtscts`, `dsrdtr`). The returned driver supports synchronous `read(size)`, `write(data)` returning the byte count, and `close()`, plus the effective-settings attributes needed for verification. If used by the wrapper, `in_waiting` and `flush()` must also be supported by the fake. A byte-backend fake or Phase 4 `SdnSim` can implement the async transport contract without being a synchronous driver factory.
+An injected driver factory accepts pyserial-style keyword arguments (`port`, `baudrate`, `bytesize`, `parity`, `stopbits`, `timeout`, `write_timeout`, `xonxoff`, `rtscts`, `dsrdtr`). The returned driver supports synchronous `read(size)`, `write(data)` returning the byte count, and `close()`, plus the effective-settings attributes needed for verification. If used by the wrapper, `in_waiting` and `flush()` must also be supported by the fake. A byte-backend fake or Milestone 4 `SdnSim` can implement the async transport contract without being a synchronous driver factory.
+
+`effective_settings` returns `EffectiveSerialSettings(port, baudrate, bytesize, parity, stopbits)`, both importable from `curtain_control_app.serial_interface`, alongside `SdnTransportError`.
+
+The [shared-contract register](../docs/contracts/README.md) identifies the byte-backend boundary. The standalone backend-neutral contract and canonical transport error type are deliverables of [M1-serial-interface](../docs/work/m1-serial-interface.md); adapter settings and `effective_settings` are specific to SerialInterface.
+
+## Use
 
 ### Embedded Program: Deterministic Construction and Use
 
@@ -65,8 +73,8 @@ An injected driver factory accepts pyserial-style keyword arguments (`port`, `ba
 ```python
 import asyncio
 
-from config import SerialConfig
-from serial_interface import SerialInterface
+from curtain_control_app.config import SerialConfig
+from curtain_control_app.serial_interface import SerialInterface
 
 
 class ExampleDriver:
@@ -132,7 +140,7 @@ if __name__ == "__main__":
 **EX01-F02: short write and concurrent writes (SI02/SI04).** Reuse the embedded fake with a short-writing subclass. The driver may already have sent a prefix; the wrapper must raise rather than claim success or automatically retry.
 
 ```python
-from serial_interface import SdnTransportError
+from curtain_control_app.serial_interface import SdnTransportError
 
 
 class ShortWriteDriver(ExampleDriver):
@@ -180,7 +188,7 @@ async def approved_read_only_exchange(settings, approved_request, timeout_second
 
 That pattern shows one raw read, not a full packet decoder. The SI06 harness records every delivered chunk needed by the independent fixture, including fragmentation/coalescing, UTC receipt times, monotonic elapsed times, effective serial settings, rig identity, outcome, and cleanup. A timeout or incomplete fixture is not a pass. Read-only teardown closes the port and sends no movement or stop command. S10/H02 later reuse this transport through `SdnApi`; they do not replace SI06 evidence.
 
-## Validation
+### Acceptance checks
 
 Each case shall use Arrange/Act/Assert and record initial state, action, observed output, forbidden side effects, final state, and cleanup. Preserve raw bytes as the oracle; do not use the production decoder to fabricate expected serial traffic.
 
@@ -190,10 +198,12 @@ Each case shall use Arrange/Act/Assert and record initial state, action, observe
 | SI02 / EX01-F01/F02 | Open fake driver; write once/concurrently, inject short/failed write. | Complete ordered writes, no interleaving, typed errors, no hidden replay or success claim. | Captured driver calls and counts, including failure paths. |
 | SI03 / EX01-F01/F04 | Scripted fragmented/coalesced byte input and empty timeout reads. | Exact nonempty chunks preserved; no parsing, bytes lost, or empty successful read. | Independent chunk fixtures through the production wrapper. |
 | SI04 / EX01-F01-F04 | Open/closed/pending-I/O states; cancel, fail, close twice, reopen explicitly. | Event loop remains responsive; bounded cleanup; errors on unavailable I/O; no leaked or competing handle. | Heartbeat, task completion, driver-close records, timeout bounds. |
-| SI05 / EX04 | Production diagnostic UI/server and the Phase 1 transport; open/write/read/close, disconnect/reconnect browser. | Exact hex/settings/status/errors; invalid hex writes nothing; HTTP snapshot, WS updates, polling fallback; no motor-state inference. | Server/browser integration; requires application components beyond this standalone module. |
+| SI05 / EX04 | Production diagnostic UI/server and the Milestone 1 transport; open/write/read/close, disconnect/reconnect browser. | Exact hex/settings/status/errors; invalid hex writes nothing; HTTP snapshot, WS updates, polling fallback; no motor-state inference. | Server/browser integration; requires application components beyond this standalone module. |
 | SI06 / EX01 real | Approved read-only rig and independently captured non-moving request/reply fixture. | Genuine TX/RX and effective-setting evidence; finite cleanup; no motion, fallback, or outside-allowlist traffic. | Actual production driver and installed adapter/device. |
 
-Verification status at document creation: SI01-SI06 and EX01-F01-F04 are **not run in this change**. SI05/EX04 require browser/server integration; SI06 requires an approved functioning rig. Existing initial-system tests do not verify the SerialInterface contract. Do not describe embedded examples as verified until their linked production-wrapper integration tests pass; report pass/fail/not-run/unsupported separately.
+**Verification status.** SI01-SI04 and the fake-driver EX01 variants (EX01-F01-F04) **passed** through the production transport with an injected fake driver: `python -m pytest tests/test_serial_interface.py -q --strict-markers` (25 tests). The rig-profile loader and the placeholder example rig document **passed**: `python -m pytest tests/test_rig_profile.py -q --strict-markers` (6 tests). An isolated-import check confirmed the transport can be imported and exercised without FastAPI, `curtain_control`, `curtain_control_app.controller`, `curtain_control_app.sdn_api`, or `curtain_control_app.sdn_sim`. The full non-hardware suite, including the retained initial-system tests, **passed**: `python -m pytest -q --strict-markers -m "not hardware"` (58 tests).
+
+SI06 and the real variant of EX01 are implemented in `tests/test_serial_interface_hardware.py` and documented in the [hardware rig runbook](../tests/hardware_rig_runbook.md), but **not run**: no approved rig was available in this environment. The harness was verified to skip by default without opening a port, to fail visibly rather than skip when `--rig-config` names a missing or invalid profile, and to raise a typed `SdnTransportError` (not a false pass) when pointed at the placeholder profile with no physical adapter attached. SI05/EX04 require browser/server integration and remain the scope of the separate [M1-serial-diagnostics](../docs/work/m1-serial-diagnostics.md) task. Do not describe SI06 or SI05 as passed until their linked evidence exists.
 
 ## Design
 
@@ -202,17 +212,17 @@ Verification status at document creation: SI01-SI06 and EX01-F01-F04 are **not r
 | Dependency | Purpose and boundary |
 |---|---|
 | Python 3.11+ standard library | `asyncio`, locks, bounded caller deadlines, and thread offloading for blocking I/O. |
-| `pyserial` | Real OS serial driver only; load when real transport is active. Injected-driver tests need no actual port. Declare the runtime dependency when Phase 1 is activated. |
-| Validated settings, currently `SerialConfig` in [config.py](../config.py) | Construction input only; Pydantic validates settings at the boundary. No YAML/file reads inside the transport. |
-| Shared typed transport error | `SdnTransportError` must be accessible to callers without importing SDN codecs or controller services. The retained implementation's shared-error import must be resolved during Phase 1 integration. |
+| `pyserial` | Real OS serial driver only; load when real transport is active. Injected-driver tests need no actual port. Declared in `requirements.txt` now that Milestone 1 is active. |
+| Validated settings, currently `SerialConfig` in [config.py](../curtain_control_app/config.py) | Construction input only; Pydantic validates settings at the boundary. No YAML/file reads inside the transport. |
+| Shared typed transport error | `SdnTransportError` is defined in `curtain_control_app/serial_interface.py` and importable without SDN codecs or controller services. A future shared byte-backend contract may re-export it for `SdnSim`/`SdnApi`; it does not need to move. |
 | Operating system and adapter driver | Installed USB serial support, correct adapter path, service-user port permissions, and appropriate half-duplex direction behavior. Raspberry Pi/Linux is the deployment target; Windows tests may inject a driver or explicitly configure a COM port. |
-| Development dependencies | pytest and pytest-asyncio for isolated integration/lifecycle tests; no hardware, network provider, SQL, web server, scheduler, or SdnSim needed for SI01-SI04. |
+| Development dependencies | pytest and pytest-asyncio for isolated integration/lifecycle tests; no hardware, network provider, SQL, web server, scheduler, or SdnSim needed for SI01-SI04. `pydantic` validates the SI06 rig profile (`tests/helpers/rig_profile.py`); no `jsonschema` dependency was added. |
 
 ### Components and Interactions
 
 ```mermaid
 flowchart LR
-	Caller[Phase 1 diagnostics or later SdnApi] -->|validated settings and optional driver factory| Transport[SerialInterface]
+	Caller[Milestone 1 diagnostics or later SdnApi] -->|validated settings and optional driver factory| Transport[SerialInterface]
 	Caller -->|open / read / write / close| Transport
 	Transport --> Lock[One write-serialization lock]
 	Lock --> Driver[One synchronous serial driver]
@@ -221,6 +231,6 @@ flowchart LR
 	Transport -->|raw chunks or typed errors| Caller
 ```
 
-Keep one handle and one write lock. Thread offloading is an implementation mechanism, not another service. Use ordinary start/close calls, without leases, ownership registries, or reference counts. The application ensures one active reader/writer path: Phase 1 diagnostics use this interface; from Phase 2 `SdnApi` performs serial I/O and diagnostic views consume its hooks instead of opening a second reader. From Phase 3 movement requests enter through Controller policy. Later `SdnSim` substitutes at the same asynchronous byte boundary; it is not required to construct or verify the Phase 1 transport.
+Keep one handle and one write lock. Thread offloading is an implementation mechanism, not another service. Use ordinary start/close calls, without leases, ownership registries, or reference counts. The application ensures one active reader/writer path: Milestone 1 diagnostics use this interface; from Milestone 2 `SdnApi` performs serial I/O and diagnostic views consume its hooks instead of opening a second reader. From Milestone 3 movement requests enter through Controller policy. Later `SdnSim` substitutes at the same asynchronous byte boundary; it is not required to construct or verify the Milestone 1 transport.
 
 Only `SdnApi` interprets framing, checksum, addresses, responses, or protocol timing. Motor targets, observations, priority, and movement verification remain Controller responsibilities. The diagnostic server owns its bounded buffers and safe HTTP/WebSocket presentation; this module returns bytes and errors only.
