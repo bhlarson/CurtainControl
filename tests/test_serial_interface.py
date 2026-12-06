@@ -475,3 +475,156 @@ print("serial interface isolated import ok")
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
     assert "serial interface isolated import ok" in result.stdout
+
+
+# --------------------------------------------------------------- EX01-DIAG: example program
+
+
+@pytest.mark.parametrize("devices", [[], ["COM10", "COM2"]])
+def test_ex01_diag_default_scan_lists_ports_without_opening_them(monkeypatch, capsys, devices) -> None:
+    import json
+
+    import serial
+    from serial.tools import list_ports
+    from serial.tools.list_ports_common import ListPortInfo
+
+    from examples.serial_interface import main
+
+    ports = [ListPortInfo(device) for device in devices]
+    for port in ports:
+        port.description = f"Adapter on {port.device}"
+        port.hwid = "test-adapter"
+    monkeypatch.setattr(list_ports, "comports", lambda: ports)
+
+    def forbidden_open(*args, **kwargs):
+        pytest.fail("The default scan must not open a serial port")
+
+    monkeypatch.setattr(serial, "Serial", forbidden_open)
+    assert main([]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "scan"
+    assert payload["ports"] == [
+        {"device": device, "description": f"Adapter on {device}", "hwid": "test-adapter"}
+        for device in reversed(devices)
+    ]
+
+
+def test_ex01_diag_scan_reports_enumeration_failure(monkeypatch, capsys) -> None:
+    import json
+
+    from serial.tools import list_ports
+
+    from examples.serial_interface import main
+
+    def fail_enumeration():
+        raise OSError("enumeration unavailable")
+
+    monkeypatch.setattr(list_ports, "comports", fail_enumeration)
+    assert main([]) == 1
+    output = capsys.readouterr()
+    assert not output.out
+    assert "port enumeration failed" in json.loads(output.err)["error"]
+
+
+def test_ex01_diag_example_fake_mode_runs_without_a_real_port() -> None:
+    """examples/serial_interface.py --mode fake must run
+    end-to-end and never touch a real adapter."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-m", "examples.serial_interface", "--mode", "fake"],
+        capture_output=True, text=True, timeout=15, cwd=root,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["mode"] == "fake"
+    assert payload["sequence_1_open_close"]["effective_settings"]["baudrate"] == 4800
+    assert payload["sequence_2_write_then_read"] == {"sent_hex": "1234", "received_hex": "ab"}
+    assert payload["sequence_5_closed_rejects_io"] == {"read": True, "write": True}
+
+
+def test_ex01_diag_example_runs_when_invoked_directly_by_file_path() -> None:
+    """Reproduces a real reported failure: an editor's "Run/Debug Python
+    File" (and `python examples/serial_interface.py`) invokes the script by
+    its file path rather than as a module. CPython then sets sys.path[0] to
+    the script's own directory (examples/), not the repository root, so
+    curtain_control_app was not importable even though the process's
+    current working directory was the repository root. This must succeed
+    identically to `-m examples.serial_interface`."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = root / "examples" / "serial_interface.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True, text=True, timeout=15, cwd=root,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "ModuleNotFoundError" not in result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["mode"] == "scan"
+    assert isinstance(payload["ports"], list)
+
+
+def test_ex01_diag_example_runs_when_invoked_by_file_path_from_an_unrelated_directory(
+    tmp_path,
+) -> None:
+    """The fix must not depend on the current working directory: running by
+    file path sets sys.path[0] from the script's own location, independent
+    of cwd, so this must also succeed when cwd is outside the repository."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = root / "examples" / "serial_interface.py"
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True, text=True, timeout=15, cwd=str(tmp_path),
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["mode"] == "scan"
+    assert isinstance(payload["ports"], list)
+
+
+def test_ex01_diag_example_loopback_mode_requires_port() -> None:
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-m", "examples.serial_interface", "--mode", "loopback"],
+        capture_output=True, text=True, timeout=15, cwd=root,
+    )
+    assert result.returncode == 2  # argparse usage error, not a silent fallback
+    assert "--port" in result.stderr
+
+
+def test_ex01_diag_example_reports_transport_error_as_clean_json_on_missing_port() -> None:
+    """An explicitly requested real port that cannot open must fail
+    visibly as structured output, not an unhandled traceback or a false pass."""
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [sys.executable, "-m", "examples.serial_interface", "--mode", "loopback",
+         "--port", "DOES-NOT-EXIST", "--timeout", "0.2"],
+        capture_output=True, text=True, timeout=15, cwd=root,
+    )
+    assert result.returncode == 1
+    payload = json.loads(result.stdout)
+    assert payload["mode"] == "loopback"
+    assert "transport error" in payload["error"]
