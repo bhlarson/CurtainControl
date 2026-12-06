@@ -1,4 +1,4 @@
-# main.py Curtain Control Program Specification
+# curtain_control.py Curtain Control Program Specification
 ### Brad Larson
 ### 2026-10-02
 
@@ -19,6 +19,9 @@
     - [Interface](#interface)
     - [Validation](#validation)
     - [Design](#design)
+  - [Module Definition](#module-definition)
+  - [Module Specifications](#module-specifications)
+    - [SerialInterface](ModuleSpec/SerialInterfaceSpec.md#module-specification)
   - [Phase 1: Serial/RS485 Interface / web server / web client](#phase-1-serialrs485-interface--web-server--web-client)
     - [Description](#description-1)
     - [Behavior](#behavior-1)
@@ -105,7 +108,7 @@
 
 ## Introduction
 
-`main.py` shall progressively replace the existing Node.js CurtainControl server with the seven-phase Python FastAPI service. The completed service operates Somfy SDN curtains through real RS-485 or SdnSim, preserves compatible device commands and serial settings, and supports scheduling. Earlier phases construct only their required components. A dependency-free static client begins with Phase 1 diagnostics and grows into the normal control/reporting interface.
+`curtain_control.py` shall progressively replace the existing Node.js CurtainControl server with the seven-phase Python FastAPI service. The completed service operates Somfy SDN curtains through real RS-485 or SdnSim, preserves compatible device commands and serial settings, and supports scheduling. Earlier phases construct only their required components. A dependency-free static client begins with Phase 1 diagnostics and grows into the normal control/reporting interface.
 
 The service loads config.yaml from its default path or an optional --config command-line override. That file is the sole persistent source of configuration; the program shall not require, connect to, or depend on an external SQL database. CurtainControl is the overall application and web server. Its FastAPI HTTP interface serves browsers, automation clients, and administration. CurtainController provides system integration and control, including authoritative target and actual state.
 
@@ -138,7 +141,7 @@ The interview below is historical. References to JSON configuration are supersed
 **A:** At that stage no interface was required. The later web-interface request supersedes this answer: the server now serves the new static client, but does not retain the legacy UI or Socket.IO.
 
 **Q:** How should the small Python project be organized?  
-**A:** Use `main.py` and a small set of support classes for serial communication, SDN commands, system control, data sources, and scheduling. Alexa is now deferred.
+**A:** Use `curtain_control.py` and a small set of support classes for serial communication, SDN commands, system control, data sources, and scheduling. Alexa is now deferred.
 
 **Q:** How should runtime dependencies and credentials be handled?  
 **A:** Declare runtime packages in `requirements.txt`. Store secrets in a separate `creds.yaml` file with restricted read access on Raspberry Pi; do not put secrets in `config.json` or source control.
@@ -153,11 +156,11 @@ The interview below is historical. References to JSON configuration are supersed
 
 ## Specification Description
 
-This document directs future implementation and verification of `main.py`, its support modules, and the specified static client. It is the source of truth for the new Python service. The completed server shall provide stateless HTTP commands/snapshots, WebSocket updates with polling fallback, and responsive assets under static/. CurtainController owns all control state and weather decisions; WeatherSensor supplies observations only. Serving the legacy browser UI or using Socket.IO is prohibited. The current web-interface work is specification-only.
+This document directs future implementation and verification of `curtain_control.py`, its support modules, and the specified static client. It is the source of truth for the new Python service. The completed server shall provide stateless HTTP commands/snapshots, WebSocket updates with polling fallback, and responsive assets under static/. CurtainController owns all control state and weather decisions; WeatherSensor supplies observations only. Serving the legacy browser UI or using Socket.IO is prohibited. The current web-interface work is specification-only.
 
 When a requirement conflicts with undocumented legacy behavior, this specification takes precedence. The existing JavaScript source is reference material for compatible SDN commands and data fields, not for carrying forward defects.
 
-This specification defines a common Overall System Definition followed by seven ordered development phases. The overall system and each sub-module are defined using Description, Behavior, Interface, Validation, and Design, in that order. Public-interface examples EX01–EX08 shall be executable and validated by automated tests. Application Integration defines configuration, data-source wiring, the incremental web client, cross-module contracts, and main.py orchestration. This revision organizes requirements; it does not authorize implementation or hardware execution.
+This specification defines a common Overall System Definition followed by seven ordered development phases. The overall system and each sub-module are defined using Description, Behavior, Interface, Validation, and Design, in that order. Public-interface examples EX01–EX08 shall be executable and validated by automated tests. Application Integration defines configuration, data-source wiring, the incremental web client, cross-module contracts, and curtain_control.py orchestration. This revision organizes requirements; it does not authorize implementation or hardware execution.
 
 ## Program Generation Process
 
@@ -180,11 +183,11 @@ re behavior.
 
 ### Program Description
 
-The program is a long-running FastAPI process communicating with Somfy curtain motors through one Serial/RS485 backend or, from Phase 4, SdnSim. main.py validates the configuration required by the selected development stage and constructs only active components. Real mode opens the configured adapter; simulated mode opens no operating-system serial port. Early phases run without later policy, scheduler, weather, or reporting components.
+The program is a long-running FastAPI process communicating with Somfy curtain motors through one Serial/RS485 backend or, from Phase 4, SdnSim. curtain_control.py validates the configuration required by the selected development stage and constructs only active components. Real mode opens the configured adapter; simulated mode opens no operating-system serial port. Early phases run without later policy, scheduler, weather, or reporting components.
 
 Quality attributes are reliability, maintainability, consistent performance, simple configuration, low maintenance, observable failures, and testability with and without hardware.
 
-CurtainControl web server is the overall application: it owns application startup/shutdown, configuration loading, HTTP hosting, web assets and views, request/response handling, application readiness, and reporting access. main.py is its process entry point. CurtainController provides the system integration and control functionality: it coordinates SDN, scheduling, weather updates, target/actual state, operations, policy/protection, persistence, and bounded reconciliation. The web server invokes Controller through its public interface and presents results. Stateless HTTP requests do not make the application or controller stateless.
+CurtainControl web server is the overall application: it owns application startup/shutdown, configuration loading, HTTP hosting, web assets and views, request/response handling, application readiness, and reporting access. curtain_control.py is its process entry point. CurtainController provides the system integration and control functionality: it coordinates SDN, scheduling, weather updates, target/actual state, operations, policy/protection, persistence, and bounded reconciliation. The web server invokes Controller through its public interface and presents results. Stateless HTTP requests do not make the application or controller stateless.
 
 WeatherSensor queries weather providers and publishes timestamped updates and health. CurtainController queries its HTTP observation interface through an injected client, validates freshness, and determines whether configured rules should change a target. WeatherSensor never decides a curtain action. Scheduler computes timed/celestial occurrences; Controller evaluates conditions and policy. The browser uses HTTP commands/snapshots and on-demand WebSocket updates with polling fallback; no browser session owns curtain state.
 
@@ -225,11 +228,11 @@ Retain all earlier serial, protocol, and controller visualization/verification i
 
 EX01–EX08 remain stable example IDs: EX01 covers transport and EX04 the application/web server now introduced in Phase 1. EX04's Controller-dependent portions are completed in Phase 3. The other examples follow their named subsystem; example IDs need not equal phase numbers. Every example covers initialization, ordinary use, expected output, errors, and cleanup. Do not claim validation before its linked tests pass. Fidelity/learning and EX09 remain deferred. This documentation revision does not implement or test application/device behavior.
 
-### Overall System Definition
+### Initial System Definition
 
 #### Description
 
-This section defines the shared foundation for the seven development phases. CurtainControl web server is the overall Python FastAPI application and web interface, launched by main.py. The initial system serves basic static HTML/JavaScript/CSS from static/ and loads settings, optional provider credentials, and logging. Later phases add their modules to this same application. CurtainController provides system integration and control from Phase 3; WeatherSensor supplies weather updates and Controller decides how to act on them.
+This section defines the shared foundation for the seven development phases. CurtainControl web server is the overall Python FastAPI application and web interface, launched by curtain_control.py. The initial system serves basic static HTML/JavaScript/CSS from static/ and loads settings, optional provider credentials, and logging. Later phases add their modules to this same application. CurtainController provides system integration and control from Phase 3; WeatherSensor supplies weather updates and Controller decides how to act on them.
 
 Use a small flat Python project, config.yaml for system settings and feature configuration, and dependency-free browser assets. Browser authentication is not implemented at this time. The application is used on the isolated device network; do not add login/session/token flows or a resource-ownership mechanism for this build.
 
@@ -263,7 +266,7 @@ Keep provider secrets separate in creds.yaml and out of config.yaml, source cont
 Launch example:
 
 ```text
-python main.py --config /etc/curtain-control/config.yaml --credentials /etc/curtain-control/creds.yaml --log-file /etc/curtain-control/log.yaml
+python curtain_control.py --config /etc/curtain-control/config.yaml --credentials /etc/curtain-control/creds.yaml --log-file /etc/curtain-control/log.yaml
 ```
 
 The initial static-server configuration may omit later-module sections. Feature fields and their detailed schemas are added by the responsible sub-module; the single configuration-file boundary stays the same. See [YAML Configuration](#yaml-configuration), [API Contract](#api-contract), [REST and Live State](#rest-and-live-state), and [Program Environment](#program-environment) for details.
@@ -274,30 +277,28 @@ The initial static-server configuration may omit later-module sections. Feature 
 
 | Case | Required result |
 |---|---|
-| CASE01 — File/dependency boundary | The initial application imports and serves local static assets without future modules, hardware, provider requests, SQL, or a browser build step. |
+| CASE01 — File/dependency boundary | The initial application accesses configuration files and imports and serves local static assets. |
 | CASE02 — YAML features and startup | The default/overridden config.yaml loads safely. Enabled features use file settings; inactive sections require no dependencies or provider secrets. Invalid configuration or enabled-component startup failure logs and terminates; successful startup serves the app. |
-| CASE03 — API/file configuration | Startup and API are the only configuration entry points. API changes validate and persist the same YAML document; invalid requests/writes preserve existing settings. External file edits require a new start. |
-| CASE04 — Executable baseline example | Execute CASE-EX01 with temporary files and no real hardware; verify static serving without authentication, UTC logs, success/failure startup, and basic stop behavior. |
-| CASE05 — Common conventions | Configuration/API/log examples use UTC timestamp values and canonical quoted SDN hex addresses; normalize provider offsets/hex case and reject decimal public address representations. Other conventions are tested by their sub-modules. |
-
-These cases apply with the foundation and on later integration changes. They do not replace Phase 1–3 real-driver/device acceptance. Preserve existing phase-specific test IDs; CASE01–CASE05 define foundation acceptance.
+| CASE03 — Executable baseline example | Execute CurtainControl web server; verify static serving. |
+| CASE04 — Executable default values | The program shall exicute using the default configuration, credentials, and log paths. |
 
 #### Design
 
-Keep the flat file structure and existing code suitable for reuse. main.py starts CurtainControl; config.py handles config.yaml and provider credentials; static/ contains the browser assets. SerialInterface, SdnApi, Controller, SdnSim, Scheduler, WeatherSensor, and reporting are added in their phases. Preserve a single active serial read/write path as defined by the transport/SDN sub-modules, without introducing a separate resource-ownership mechanism.
+The initial system consists of a browser interface communicating with the server over HTTP and WebSocket. The server interacts with configuration, credentials, and log components to manage the application's runtime behavior and state.
 
 ```mermaid
-flowchart LR
-    Browser["Browser"] <-->|"HTTP"| Server["CurtainControl web server"]
-    Files["Configuration files<br/>config.yaml / optional creds.yaml"] -->|"Load at startup"| Server
-    Server -->|"Persist configuration API changes to config.yaml"| Files
+flowchart TB
+    Browser <-.->|"HTTP WebSocket"| Server
+    Server <-.-> Configuration
+    Server <-.-> Credentials
+    Server <-.-> Log
 ```
 
-The initial server serves the browser and loads configuration files. Later phases add their components to this foundation.
+Initial file structure is as follows:
 
 ```text
 CurtainControl/
-  main.py
+  curtain_control.py
   config.py
   config.example.yaml
   creds.example.yaml
@@ -316,13 +317,38 @@ The complete later-module layout is in [Program Structure](#program-structure). 
 
 Use the existing declared Python/FastAPI/Pydantic/PyYAML dependencies and plain browser assets. Add serial, scheduling, provider, and reporting dependencies as their phases require them; do not introduce a browser-authentication dependency. Provider secrets remain in restricted creds.yaml as described in [Program Environment](#program-environment). Keep dependency and file-layout details single-sourced in those later sections rather than repeating another framework here.
 
+### Module Definition
+Each module shall have a specification under `ModuleSpec/` with a `Module Specification` heading. Use Description, Behavior, Interface, Validation, and Design in that order, consistent with the development-phase definitions.
+
+1. Link the module specification from this document's Module Specifications index and from the implementation module's documentation. Use a relative link to the module document's `#module-specification` anchor; this specification is a Markdown document, not a Python module.
+2. Provide the minimum information needed to construct and use the module independently, without requiring later-phase components.
+3. State the module name, purpose, responsibilities, and exclusions.
+4. Define each public method's inputs, outputs, errors, lifecycle behavior, and usage example. Identify the integration case that verifies each example.
+5. Include a simple embedded program showing construction, ordinary use, expected results, and cleanup, with its integration-test mapping.
+6. Include additional examples for common behavior and failure cases, with their integration-test mappings.
+7. Declare required Python packages, local interfaces, external libraries, and operating-system or hardware prerequisites. Keep inactive dependencies optional.
+8. Describe the architecture, key components, interactions, and relevant design considerations without introducing unnecessary services or ownership frameworks.
+
+Examples and acceptance cases are requirements until executed against production components. Record verification status separately; documentation creation cannot establish an integration-test or hardware pass. Preserve existing acceptance IDs and distinguish deterministic fake-driver evidence from real-device evidence.
+
+### Module Specifications
+
+| Module | Specification | Phase and boundary |
+|---|---|---|
+| `SerialInterface` | [SerialInterface module specification](ModuleSpec/SerialInterfaceSpec.md#module-specification) | Phase 1 asynchronous raw-byte transport; SI01-SI06 and EX01. |
+
+The module document details the standalone transport contract. The phase sections below retain system composition, browser diagnostics, and cross-module acceptance requirements. Changes to the transport contract must keep both documents consistent; a module document does not authorize hardware execution or imply phase acceptance.
+
+
 ### Phase 1: Serial/RS485 Interface / web server / web client
 
 #### Description
 
 `SerialInterface` in `serial_interface.py` provides asynchronous RS-485 byte transport independently of SDN commands, motor inventory, application policy, and web components. Receive validated serial settings and an optional driver factory by injection; read no application configuration files.
 
-CurtainControl web server is the overall application and web interface, started by main.py. It owns HTTP hosting, web asset delivery and navigation, configuration loading/persistence, application lifecycle/readiness, diagnostics, reporting access, and handling browser/REST requests and presenting Scheduler configuration/results. CurtainController supplies its system integration and control functionality. The web server constructs or receives the controller, starts/stops it through its lifecycle interface, and presents its results. Application/server code may live in main.py and purpose-specific helpers, including curtain_control.py when useful. Controller remains the single owner of operational targets, observations, policy, and control-state persistence.
+The standalone public interface, embedded examples, dependency requirements, design, and SI01-SI06 verification mapping are defined in [SerialInterfaceSpec.md](ModuleSpec/SerialInterfaceSpec.md#module-specification).
+
+CurtainControl web server is the overall application and web interface, started by curtain_control.py. It owns HTTP hosting, web asset delivery and navigation, configuration loading/persistence, application lifecycle/readiness, diagnostics, reporting access, and handling browser/REST requests and presenting Scheduler configuration/results. CurtainController supplies its system integration and control functionality. The web server constructs or receives the controller, starts/stops it through its lifecycle interface, and presents its results. Application/server code may live in curtain_control.py and purpose-specific helpers, including curtain_control.py when useful. Controller remains the single owner of operational targets, observations, policy, and control-state persistence.
 
 The web server and diagnostic client are introduced here and extended in every later phase. Controller-dependent APIs are installed when Controller arrives in Phase 3; Phase 1 must start without importing it or other future components.
 
@@ -399,7 +425,7 @@ Phase 1 acceptance covers actual serial transport, web startup/readiness/assets,
 
 Keep one driver handle and one write-serialization lock in the transport. Isolate blocking pyserial operations from asynchronous callers. The transport has no dependency on SdnApi, controller classes, the scheduler, or FastAPI.
 
-Organize CurtainControl as the application/web-server layer, with main.py as its executable entry point and helpers for configuration, hosting, routes, static views, diagnostics, and reporting. The application calls Controller.start/close/reload for control-system integration and supplies validated settings/dependencies; Controller coordinates its attached SDN, scheduler, weather, repository, and control tasks. Retain useful existing application and component code. Keep request normalization and safe response serialization in the web server, and operational policy/state in Controller. Use clear interfaces within one process unless an external service is explicitly configured.
+Organize CurtainControl as the application/web-server layer, with curtain_control.py as its executable entry point and helpers for configuration, hosting, routes, static views, diagnostics, and reporting. The application calls Controller.start/close/reload for control-system integration and supplies validated settings/dependencies; Controller coordinates its attached SDN, scheduler, weather, repository, and control tasks. Retain useful existing application and component code. Keep request normalization and safe response serialization in the web server, and operational policy/state in Controller. Use clear interfaces within one process unless an external service is explicitly configured.
 
 ##### Design references and adopted patterns
 
@@ -1091,7 +1117,7 @@ Verification shall use recorded or mocked NWS responses to cover coordinate orde
 
 #### Design
 
-WeatherSensor owns provider querying, normalization, cache, observation identity, and health. Its HTTP adapter can be hosted by main.py or a separately configured sensor service; no extra process is required. Controller depends on an injected weather client, not provider-specific NWS models, and owns condition evaluation/decisions. Controller coordinates local sensor tasks and its weather client; the CurtainControl application owns HTTP hosting and releases any application-owned client. Provider fetches and controller polls run outside motor/state locks. Use recorded/mock responses in automated tests.
+WeatherSensor owns provider querying, normalization, cache, observation identity, and health. Its HTTP adapter can be hosted by curtain_control.py or a separately configured sensor service; no extra process is required. Controller depends on an injected weather client, not provider-specific NWS models, and owns condition evaluation/decisions. Controller coordinates local sensor tasks and its weather client; the CurtainControl application owns HTTP hosting and releases any application-owned client. Provider fetches and controller polls run outside motor/state locks. Use recorded/mock responses in automated tests.
 
 ### Phase 7: Diagnostics Reporting
 
@@ -1169,7 +1195,7 @@ Use Python logging for diagnostics and an injected reporting sink for structured
 
 ### Application Integration
 
-CurtainControl web server is the overall application and web interface; main.py launches it with the selected phase/configuration. It manages application configuration, hosting, static views, request handling, readiness, and reporting access. CurtainController provides system integration and control and coordinates the active control components. It owns operational targets/actual state, rules/policy, persistence, and convergence. Calendar/data-source helpers are injected into Controller. The web interface presents Controller-owned state without creating another operational state store.
+CurtainControl web server is the overall application and web interface; curtain_control.py launches it with the selected phase/configuration. It manages application configuration, hosting, static views, request handling, readiness, and reporting access. CurtainController provides system integration and control and coordinates the active control components. It owns operational targets/actual state, rules/policy, persistence, and convergence. Calendar/data-source helpers are injected into Controller. The web interface presents Controller-owned state without creating another operational state store.
 
 External request path: browser/REST -> CurtainControl web server -> CurtainController -> SdnApi -> exactly one byte backend. Internal Scheduler occurrences enter Controller through an injected callback rather than requiring HTTP round trips. Controller receives WeatherSensor updates over an injected HTTP client and alone determines curtain actions. Local-button adoption/reconciliation occurs inside Controller. Phase 7 log/report sinks receive records and never command devices. Deferred fidelity/learning is not constructed.
 
@@ -1196,12 +1222,12 @@ This section refines the shared [Overall System Definition](#overall-system-defi
 
 | Module / object | Responsibility |
 |---|---|
-| main.py | Process entry point for the CurtainControl application/web server: CLI/configuration bootstrap, launch, and application shutdown. Server helpers implement hosting, routes, views, and reporting access. |
+| curtain_control.py | Process entry point for the CurtainControl application/web server: CLI/configuration bootstrap, launch, and application shutdown. Server helpers implement hosting, routes, views, and reporting access. |
 | config.py | Validated component settings, YAML/credential file boundary, atomic configuration writes, and active-component destination checks. |
 | serial_interface.py | SerialInterface byte-transport contract. |
 | sdn_api.py | SdnApi codec/parser/query coordination and optional capture hooks. |
 | controller.py | CurtainController system integration/control, target/actual/policy/operation models, component coordination, and an injected atomic operational-state repository. |
-| CurtainControl web server | Overall application and web interface, implemented in main.py and appropriate server/helper modules, optionally curtain_control.py. Invokes Controller system integration/control through public interfaces. |
+| CurtainControl web server | Overall application and web interface, implemented in curtain_control.py and appropriate server/helper modules, optionally curtain_control.py. Invokes Controller system integration/control through public interfaces. |
 | scheduler.py | Timed/celestial rules and internal occurrence callback delivery to Controller; no HTTP-server dependency. |
 | WeatherSensor / provider / weather_schema.py | Provider query/cache/normalization and HTTP snapshot contract; existing provider code may remain in data_sources.py. |
 | Calendar/data-source helpers | Integration-provided solar/lunar/registered observation capabilities; no decision or target ownership. |
@@ -1214,7 +1240,7 @@ This section refines the shared [Overall System Definition](#overall-system-defi
 
 ```mermaid
 flowchart LR
-    Browser[Browser / REST] <-->|HTTP commands/snapshots and WebSocket updates| WebServer[CurtainControl web server in main.py]
+    Browser[Browser / REST] <-->|HTTP commands/snapshots and WebSocket updates| WebServer[CurtainControl web server in curtain_control.py]
     WebServer <-->|intent / cached result| Controller[CurtainController]
     Scheduler[Scheduler] -->|internal occurrence callback| Controller
     Controller <--> Memory[Target / Actual / Policy Memory]
@@ -1233,7 +1259,7 @@ flowchart LR
     Config -.-> Controller
 ```
 
-Arrows denote allowed calls/data flow, not a mandatory separate process per component. A local WeatherSensor HTTP adapter may share main.py hosting; the Controller depends on its published observation contract and an injected client. CurtainControl owns application hosting/settings; Controller coordinates control-component lifecycle.
+Arrows denote allowed calls/data flow, not a mandatory separate process per component. A local WeatherSensor HTTP adapter may share curtain_control.py hosting; the Controller depends on its published observation contract and an injected client. CurtainControl owns application hosting/settings; Controller coordinates control-component lifecycle.
 
 #### Inter-module Communication Contract
 
@@ -1364,7 +1390,7 @@ Examples show optional schedule/weather/recording features disabled. Enabling a 
 Configuration/credential paths default as defined above; the explicit command-line form is:
 
 ```text
-python main.py \
+python curtain_control.py \
   --config /etc/curtain-control/config.yaml \
   --credentials /etc/curtain-control/creds.yaml
 ```

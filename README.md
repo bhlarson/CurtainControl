@@ -1,3 +1,9 @@
+# CurtainControl initial Python system
+
+The initial FastAPI system is implemented. See [setup and API instructions](docs/initial-system.md) and the [four-iteration PACR implementation report](curtain_control_implementation.md). The seven numbered development phases are not yet accepted; the latest initial-system verification passed 31 tests.
+
+The instructions below describe the retained legacy Node.js system.
+
 # CurtainControl?Node.js control of Somfy SDN curtains and keypads??
 1) log into the raspberry pi with putty?
 2) install node.js into raspberry pi?	

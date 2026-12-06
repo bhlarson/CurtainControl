@@ -1,0 +1,6 @@
+# Initial system only. Later phases add their own settings here.
+schema_version: 1
+web:
+  host: "127.0.0.1"
+  port: 8000
+  title: "CurtainControl"

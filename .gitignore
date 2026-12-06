@@ -28,3 +28,7 @@ __pycache__/
 creds.yaml
 traces/
 control-state.json
+.runtime/
+config.yaml
+*.log
+log.yaml

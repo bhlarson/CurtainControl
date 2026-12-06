@@ -1,0 +1,8 @@
+# Retained dependencies for later numbered phases; not needed by the initial system.
+-r requirements.txt
+httpx>=0.27,<1
+pyserial
+croniter
+astral
+ephem
+tzdata; sys_platform == "win32"

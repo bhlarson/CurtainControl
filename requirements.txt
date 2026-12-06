@@ -1,10 +1,4 @@
-fastapi
-uvicorn[standard]
-pydantic
-pyserial
-PyYAML
-croniter
-astral
-ephem
-httpx
-tzdata; sys_platform == "win32"
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+pydantic>=2.8,<3
+PyYAML>=6,<7

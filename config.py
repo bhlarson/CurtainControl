@@ -1,4 +1,4 @@
-"""Validated JSON configuration, credentials, and the only local-file boundary for settings."""
+"""YAML settings and secrets; retained later-phase models do not start integrations."""
 from __future__ import annotations
 
 import hashlib
@@ -6,13 +6,12 @@ import json
 import os
 import re
 import tempfile
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from croniter import croniter
 from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, SecretStr, ValidationError,
                       WithJsonSchema, field_validator, model_validator)
 
@@ -82,6 +81,40 @@ def parse_address(value: Any) -> int:
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class InitialWebSettings(StrictModel):
+    host: str = Field("127.0.0.1", min_length=1, max_length=253)
+    port: int = Field(8000, strict=True, ge=1, le=65535)
+    title: str = Field("CurtainControl", min_length=1, max_length=80)
+
+    @field_validator("host", "title")
+    @classmethod
+    def _printable(cls, value: str) -> str:
+        if not value.strip() or any(ord(character) < 32 for character in value):
+            raise ValueError("must contain printable text")
+        return value
+
+
+class InitialSettings(StrictModel):
+    """Only the implemented foundation; later features cannot be silently enabled."""
+
+    schema_version: Literal[1] = 1
+    web: InitialWebSettings = InitialWebSettings()
+
+
+def normalize_sdn_address(value: str) -> str:
+    """Public address convention; reserved values remain a protocol concern."""
+    if not isinstance(value, str) or not re.fullmatch(r"0x[0-9A-Fa-f]{6}", value):
+        raise ValueError("SDN address must be 0x followed by six hexadecimal digits")
+    return "0x" + value[2:].upper()
+
+
+def utc_timestamp(value: datetime) -> str:
+    """Normalize an aware timestamp to UTC for public records."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("timestamp must include a timezone")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 # ---------------------------------------------------------------- SDN backend
@@ -244,7 +277,6 @@ DEFAULT_QUICK_ROOMS = (
 
 class WebConfig(StrictModel):
     quick_rooms: tuple[QuickRoom, ...] = DEFAULT_QUICK_ROOMS
-    auth_mode: Literal["trusted_network", "bearer"] = "trusted_network"
 
 
 class WeatherConfig(StrictModel):
@@ -422,6 +454,8 @@ class ScheduleRule(StrictModel):
     def _check(self) -> "ScheduleRule":
         timer = self.timer
         if timer == "cron":
+            from croniter import croniter
+
             fields = (self.expression or "").split()
             if len(fields) != 5 or not all(_CRON_FIELD.match(f) for f in fields) \
                     or not croniter.is_valid(self.expression):
@@ -550,14 +584,8 @@ class WeatherCredentials(StrictModel):
     api_key: SecretStr
 
 
-class AuthCredentials(StrictModel):
-    control_token: Optional[SecretStr] = None
-    admin_token: Optional[SecretStr] = None
-
-
 class Credentials(StrictModel):
     weather: Optional[WeatherCredentials] = None
-    auth: Optional[AuthCredentials] = None
 
 
 def _safe_errors(error: ValidationError) -> str:
@@ -575,18 +603,26 @@ def validate_config(data: Any) -> SystemConfig:
         raise ConfigError(f"invalid configuration: {_safe_errors(error)}") from None
 
 
-def load_config(path: str | os.PathLike[str]) -> SystemConfig:
+def validate_initial_config(data: Any) -> InitialSettings:
+    try:
+        return InitialSettings.model_validate(data)
+    except ValidationError:
+        # Do not echo values or attacker-controlled field names in errors/logs.
+        raise ConfigError("invalid initial configuration; check the initial settings schema") from None
+
+
+def load_config(path: str | os.PathLike[str], profile: str = "initial") -> InitialSettings:
+    if profile != "initial":
+        raise ConfigError("only the initial system composition is implemented")
     try:
         text = Path(path).read_text(encoding="utf-8")
-    except OSError as error:
-        raise ConfigError(f"cannot read configuration: {error.strerror}") from None
+    except (OSError, UnicodeError):
+        raise ConfigError("cannot read UTF-8 configuration file") from None
     try:
-        data = json.loads(text)
-    except ValueError as error:
-        raise ConfigError(f"configuration is not valid JSON: {error}") from None
-    config = validate_config(data)
-    check_destinations(config, Path(path).resolve().parent)
-    return config
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        raise ConfigError("configuration is not valid YAML") from None
+    return validate_initial_config(data)
 
 
 def resolve_path(base_dir: str | os.PathLike[str], value: str) -> Path:
@@ -627,14 +663,16 @@ def atomic_write_text(path: str | os.PathLike[str], text: str) -> None:
         raise
 
 
-def write_config_atomic(path: str | os.PathLike[str], config: SystemConfig | dict[str, Any]) -> SystemConfig:
-    """Validate the whole replacement, then atomically replace the file."""
-    validated = config if isinstance(config, SystemConfig) else validate_config(config)
-    text = json.dumps(validated.model_dump(mode="json", by_alias=True, exclude_none=True), indent=2)
+def write_config_atomic(
+    path: str | os.PathLike[str], config: InitialSettings | dict[str, Any],
+) -> InitialSettings:
+    """Validate initial settings and atomically replace YAML before changing live state."""
+    validated = config if isinstance(config, InitialSettings) else validate_initial_config(config)
+    text = yaml.safe_dump(validated.model_dump(mode="json"), sort_keys=False)
     try:
-        atomic_write_text(path, text + "\n")
-    except OSError as error:
-        raise ConfigError(f"cannot write configuration: {error.strerror}") from None
+        atomic_write_text(path, text)
+    except OSError:
+        raise ConfigError("cannot write configuration file") from None
     return validated
 
 
@@ -647,8 +685,8 @@ def load_credentials(path: str | os.PathLike[str] | None) -> Credentials:
         if os.name != "nt" and status.st_mode & 0o007:
             raise ConfigError("credential file is readable by other users")
         raw = target.read_text(encoding="utf-8")
-    except OSError as error:
-        raise ConfigError(f"cannot read credentials: {error.strerror}") from None
+    except (OSError, UnicodeError):
+        raise ConfigError("cannot read UTF-8 credentials file") from None
     try:
         data = yaml.safe_load(raw)
     except yaml.YAMLError:
@@ -659,15 +697,11 @@ def load_credentials(path: str | os.PathLike[str] | None) -> Credentials:
         raise ConfigError("credential file must contain a mapping")
     try:
         return Credentials.model_validate(data)
-    except ValidationError as error:
-        raise ConfigError(f"invalid credentials: {_safe_errors(error)}") from None
+    except ValidationError:
+        raise ConfigError("invalid provider credentials") from None
 
 
 def require_credentials(config: SystemConfig, credentials: Credentials) -> None:
     if (config.data_sources.weather.enabled and config.data_sources.weather.provider == "generic"
             and credentials.weather is None):
         raise ConfigError("weather is enabled but weather credentials are missing")
-    if config.web.auth_mode == "bearer":
-        auth = credentials.auth
-        if auth is None or auth.admin_token is None or auth.control_token is None:
-            raise ConfigError("bearer authentication requires auth.control_token and auth.admin_token")

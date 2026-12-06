@@ -1,0 +1,5 @@
+# No credentials are required or read by the initial system.
+# Future enabled providers may use:
+# weather:
+#   api_key: "REPLACE_WITH_PROVIDER_KEY"
+{}

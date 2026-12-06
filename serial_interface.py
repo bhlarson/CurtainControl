@@ -1,4 +1,7 @@
-"""Real RS-485 byte transport (pyserial). Knows nothing about SDN or curtains."""
+"""Real RS-485 byte transport (pyserial). Knows nothing about SDN or curtains.
+
+Module specification: [SerialInterfaceSpec](ModuleSpec/SerialInterfaceSpec.md#module-specification).
+"""
 from __future__ import annotations
 
 import asyncio

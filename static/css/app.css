@@ -1,0 +1,5 @@
+:root { color-scheme: light dark; font: 1rem/1.6 system-ui, sans-serif; }
+body { margin: 0; padding: 1.5rem; }
+main { max-width: 42rem; margin: 3rem auto; }
+h1 { line-height: 1.2; overflow-wrap: anywhere; }
+#status { padding: 1rem; border: 1px solid currentColor; border-radius: .5rem; }
