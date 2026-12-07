@@ -18,13 +18,13 @@ Use PACR for authorized implementation of the existing milestone plan, as specif
 
 | Developer | Active milestone | Selected task |
 | --- | --- | --- |
-| Brad Larson | [Milestone 1: Serial/RS485 interface and web diagnostics](docs/milestones.md#milestone-1-tasks) | [M1-serial-interface: Define, implement, and verify SerialInterface](docs/work/m1-serial-interface.md) |
+| Brad Larson | [Milestone 1: ser2net gateway and web diagnostics](docs/milestones.md#milestone-1-tasks) | No task selected; the [direct serial transport task](docs/work/m1-serial-interface.md) was superseded. |
 
 Select explicitly requested work before consulting a standing pointer. A pointer links to the owning definition; it does not authorize execution or imply acceptance. When recording concurrent work, qualify pointers by developer and branch/worktree as needed. Clear pointers after explicit acceptance, cancellation, or redirection; do not mark work accepted on a developer's behalf.
 
 ## Module assignments
 
-Module boundaries and public contracts are listed in the [program specification](curtain_control_spec.md#module-and-specification-index) and [shared-contract register](docs/contracts/README.md). No separate standing human assignments are recorded for the application, SerialInterface, SdnApi, CurtainController, SdnSim, scheduler, WeatherSensor, or diagnostics. Confirm the responsible developer for each authorized task; specification ownership alone does not assign implementation or review.
+Module boundaries and public contracts are listed in the [program specification](curtain_control_spec.md#module-and-specification-index) and [shared-contract register](docs/contracts/README.md). No separate standing human assignments are recorded for the application, gateway backend, SdnApi, CurtainController, SdnSim, scheduler, WeatherSensor, or diagnostics. Confirm the responsible developer for each authorized task; specification ownership alone does not assign implementation or review.
 
 ## Developer and agent responsibilities
 

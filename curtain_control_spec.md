@@ -27,11 +27,11 @@ The [creator interview](docs/curtain-control-requirements.md#creator-interview),
 | Observed state | State derived from decoded device feedback, with freshness and health tracked separately from the target. |
 | Mock backend | An isolated test double for deterministic byte and fault cases. |
 | Simulator | The stateful SdnSim backend, which exercises the normal protocol and control path without a serial port. |
-| Production driver | The real serial path used with a configured adapter and rig. Its evidence cannot come from a mock or simulator. |
+| Production hardware path | The TCP byte backend, `ser2net` gateway, and configured RS-485 adapter and rig. Its evidence cannot come from a mock or simulator. |
 
 1. Start the web service with local YAML settings. Validate and initialize only the enabled components before serving requests.
 2. Accept browser or API commands. Scheduler occurrences and weather observations enter through their own interfaces. CurtainController decides what action, if any, to take.
-3. Send accepted commands through SdnApi and exactly one byte backend. Real mode uses SerialInterface; from Milestone 4, SdnSim provides simulated operation without opening a serial port.
+3. Send accepted commands through SdnApi and exactly one byte backend. Real mode uses a raw TCP connection to `ser2net`, which owns the RS-485 adapter. From Milestone 4, SdnSim simulates Somfy SDN curtains without opening a serial port or contacting a gateway.
 4. Publish actual state from observed feedback, separately from the target. Serve cached snapshots over HTTP and live updates over WebSocket with HTTP polling fallback.
 5. Retain earlier diagnostic views and add reporting as the milestones progress. Diagnostics do not bypass control policy.
 
@@ -44,6 +44,7 @@ See the [use cases](docs/curtain-control-requirements.md#use-cases) for the comp
 - Keep control policy, target state, and observed state in CurtainController. Scheduler computes occurrences; WeatherSensor reports observations and health. Neither commands motors.
 - Verify movement with fresh feedback. Do not report desired state as actual state. Keep retries and reconciliation bounded, and respect stop, faults, and stale data.
 - Build only what the current milestone needs. Keep Alexa, browser authentication, and simulator fidelity and learning out of the active scope. See the [complete requirements and verification mapping](docs/curtain-control-requirements.md#functional-requirements).
+- Keep Raspberry Pi `ser2net` installation, configuration, and listener checks in the [README setup guide](README.md#set-up-ser2net-on-raspberry-pi). Gateway deployment and physical bus acceptance are separate checks.
 
 ## Module and specification index
 
@@ -52,7 +53,7 @@ Use the [module template](docs/templates/module_template.md) for Description, In
 | Module or boundary | Purpose | Specification |
 | --- | --- | --- |
 | CurtainControl application and browser client | Load settings, host the API and client, and present control and diagnostic results. | [Initial system](docs/curtain-control-requirements.md#initial-system-definition), [application integration](docs/curtain-control-requirements.md#application-integration) |
-| SerialInterface | Open, read, write, and close one real RS-485 adapter. | [Transport specification](ModuleSpec/SerialInterfaceSpec.md#module-specification) |
+| ser2net gateway and TCP byte backend | Bridge raw bytes to one RS-485 adapter; keep OS serial ownership outside CurtainControl. | [Gateway specification](ModuleSpec/Ser2netSpec.md) |
 | SdnApi | Encode commands, parse replies, and coordinate SDN communication. | [Milestone 2 protocol contract](docs/curtain-control-requirements.md#milestone-2-sdnapi) |
 | CurtainController | Own control policy, targets, observed state, and operation verification. | [Milestone 3 control contract](docs/curtain-control-requirements.md#milestone-3-controller) |
 | SdnSim | Simulate the bus and motor behavior at the byte boundary. | [Milestone 4 simulator contract](docs/curtain-control-requirements.md#milestone-4-sdnsim--web-client) |
@@ -68,7 +69,7 @@ The current FastAPI foundation serves plain browser assets, reads local YAML, ex
 
 The shared foundation precedes these seven milestones. Keep their existing numbering and order:
 
-1. [Serial/RS-485 and web diagnostics](docs/curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client): add byte transport and serial diagnostic views.
+1. [ser2net gateway and web diagnostics](docs/curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client): add the TCP byte backend and gateway diagnostic views.
 2. [SdnApi](docs/curtain-control-requirements.md#milestone-2-sdnapi): add protocol handling, device inventory, and read-only device verification.
 3. [CurtainController](docs/curtain-control-requirements.md#milestone-3-controller): add verified motor/group control, protection, and bounded reconciliation.
 4. [SdnSim](docs/curtain-control-requirements.md#milestone-4-sdnsim--web-client): exercise the same control workflow with a stateful simulated backend.
@@ -98,7 +99,7 @@ Use these references to find the governing definitions. The [functional requirem
 | FR-021, FR-038 | [Deferred simulator fidelity and learning](docs/curtain-control-requirements.md#simulation-fidelity-and-learning-deferred) |
 
 - **Unresolved device details:** Verify position/status response layouts, device position conventions, group addressing, and polling timing before relying on them for hardware acceptance.
-- **Pending deployment and evidence:** Production settings and the serial device path must be supplied. Applicable H01–H06 checks remain unverified on a configured rig; this is an evidence gap, not a design decision.
+- **Pending deployment and evidence:** Supply the gateway endpoint, adapter path, and gateway configuration. Applicable SI06 and H01–H06 checks must be verified through `ser2net`; historical local-driver evidence does not count.
 - **Deferred work:** Browser authentication, Alexa, and simulator fidelity and learning are outside active acceptance. Unsupported SDN commands require separate specifications and verification before they are enabled.
 
 See the [open issues](docs/curtain-control-requirements.md#open-issues) and [deferred extensions](docs/curtain-control-requirements.md#deferred-extensions) for details.

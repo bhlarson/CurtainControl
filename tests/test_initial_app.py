@@ -102,7 +102,7 @@ def test_case04_lifespan_logs_utc_and_closes_file(tmp_path):
 def test_case01_imports_do_not_require_future_dependencies(tmp_path):
     script = '''
 import sys
-blocked = {'curtain_control_app.controller', 'curtain_control_app.serial_interface',
+blocked = {'curtain_control_app.controller',
            'curtain_control_app.sdn_api', 'curtain_control_app.sdn_sim',
            'serial', 'croniter', 'astral', 'ephem', 'httpx', 'sqlite3', 'mysql'}
 class Guard:

@@ -190,7 +190,8 @@ flowchart TD
     Inputs[WebClient] <-->|HTTP/websocket API| Server[CurtainControl web server]
     Server <-->|ControlIntent / decision / snapshot| Controller[CurtainController]
     Controller <-->|commands / feedback| API[SdnApi]
-    API <-->|raw bytes| Serial[SerialInterface]
+    API <-->|raw bytes| TCP[TCP byte backend]
+    TCP <-->|raw TCP| Serial[ser2net]
     Serial <-->|RS-485| Motors[Somfy motors]
     Simulator[SdnSim] <-->|raw byte stream| API
     Controller <--> Runtime[Target and Actual State Memory]
@@ -208,7 +209,7 @@ Apply the shared Overall System Definition before implementing these seven miles
 
 | Milestone | Sub-module | Integration and verification outcome |
 |---|---|---|
-| 1 | Serial/RS485 Interface / web server / web client | Overall application/server integration and serial diagnostics; byte transport, port/settings, controlled TX/RX, logging, errors, and cleanup. |
+| 1 | ser2net gateway / web server / web client | TCP byte transport and gateway diagnostics; endpoint, connection state, controlled TX/RX, errors, and cleanup. |
 | 2 | SdnApi | Protocol encoding/parsing, inventory/profile/device settings, verified read-only device information, communication/health, command validation, decoded responses, queries, and logging. Extend existing diagnostics. |
 | 3 | Controller | Manual motor/group control; target/actual tracking; verified operations; failure detection/recovery; protection, reconciliation, and stop. Extend the existing web server and controls. |
 | 4 | SdnSim / web client | Complete simulated control and verification using the same protocol/controller path; visible backend/scenario identity. |
@@ -341,9 +342,7 @@ See the [module and specification index](../curtain_control_spec.md#module-and-s
 
 #### Description
 
-`SerialInterface` in `serial_interface.py` provides asynchronous RS-485 byte transport independently of SDN commands, motor inventory, application policy, and web components. Receive validated serial settings and an optional driver factory by injection; read no application configuration files.
-
-The standalone public interface, embedded examples, dependency requirements, design, and SI01-SI06 verification mapping are defined in [SerialInterfaceSpec.md](../ModuleSpec/SerialInterfaceSpec.md#module-specification).
+`ser2net` owns the RS-485 adapter. CurtainControl uses an asynchronous TCP byte backend independent of SDN commands, motor inventory, application policy, and web components. The [gateway specification](../ModuleSpec/Ser2netSpec.md) defines its public interface, configuration ownership, and SI01–SI06 verification. It supersedes the direct Python serial transport for real-mode implementation and acceptance.
 
 CurtainControl web server is the overall application and web interface, started by curtain_control.py. It owns HTTP hosting, web asset delivery and navigation, configuration loading/persistence, application lifecycle/readiness, diagnostics, reporting access, and handling browser/REST requests and presenting Scheduler configuration/results. CurtainController supplies its system integration and control functionality. The web server constructs or receives the controller, starts/stops it through its lifecycle interface, and presents its results. Application/server code may live in curtain_control.py and purpose-specific helpers, including curtain_control.py when useful. Controller remains the single owner of operational targets, observations, policy, and control-state persistence.
 
@@ -351,7 +350,7 @@ The web server and diagnostic client are introduced here and extended in every l
 
 #### Behavior
 
-**USB-to-RS485 serial connection.** Connect the Raspberry Pi to the SDN data bus through an isolated USB-to-RS485 adapter that supports two-wire half-duplex communication and automatic transmit/receive direction, or configure direction control if the adapter requires it. The motor documentation identifies the data conductors as RS485 `+`, signal ground, and RS485 `-`; connect them according to the adapter and installation wiring documentation. The program opens the adapter device (normally `/dev/ttyUSB0`) at 4800 baud, 8 data bits, odd parity, one stop bit (`4800 8O1`), NRZ, with no software transformation of UART bit order. The UART sends each byte least-significant bit first automatically.
+**USB-to-RS485 serial connection.** The gateway host runs `ser2net` with one configured isolated half-duplex adapter. Follow the adapter and installation wiring documentation. `ser2net` opens the adapter at 4800 baud, 8 data bits, odd parity, and one stop bit by default and owns direction handling. CurtainControl opens only the configured TCP connection. See the [gateway interface](../ModuleSpec/Ser2netSpec.md#interface) for the ownership and diagnostics boundary.
 
 The program shall wait until the bus is idle before writing. Use the more conservative device-specific interval of at least 100 ms between master messages unless verified hardware testing establishes a shorter safe value; this also exceeds the general SDN master-request delay. A complete frame must be supplied to the serial driver in one ordered write so the inter-character gap remains below 1 ms. The adapter must release the half-duplex bus after transmission so a motor can reply. Reads may return partial or multiple messages and therefore feed the incremental parser rather than assuming one read equals one frame.
 
@@ -367,17 +366,17 @@ For each active component the browser obtains its cached HTTP snapshot, subscrib
 
 | Interface | Contract |
 |---|---|
-| `SerialInterface(settings, serial_factory=None)` | Construct from validated port/baud/data/parity/stop settings without opening hardware. |
-| `await open()` | Open the configured adapter or raise a typed transport error. |
+| TCP byte backend | Construct from a validated gateway endpoint and finite deadlines, without making a connection. |
+| `await open()` | Connect to the configured gateway or raise a typed transport error. |
 | `await read() -> bytes` | Return a nonempty raw chunk or a typed closed/disconnected error. |
-| `await write(data: bytes)` | Serialize one complete supplied byte sequence; return only on successful transmission to the driver. |
+| `await write(data: bytes)` | Serialize one complete supplied byte sequence. TCP write success does not prove transmission on the serial bus. |
 | `await close()` | Release I/O resources; repeated close is harmless. |
 
 The same open/read/write/close contract shall be implementable by a byte fake and SdnSim. A driver write is transmission evidence only, never movement confirmation. SDN bus-idle and query coordination belong to SdnApi.
 
-**Required executable example (EX01):** open the production SerialInterface using explicit 4800/8/odd/1 settings on the configured read-only test rig; transmit one approved non-moving request fixture through the driver, record exact returned chunks/effective settings, and close in a finally block. A driver/line-capture fixture supplies the independent expected bytes; no decoder is required in Milestone 1. Run a separate fake-driver variant for short-write/open-error/fragmentation cleanup. Link real evidence to SI06 and deterministic cases to SI01–SI05; the fake variant cannot satisfy SI06.
+**Required executable example (EX01):** exercise the production TCP backend through `ser2net` on an approved read-only rig per the [gateway specification](../ModuleSpec/Ser2netSpec.md#use). Run the isolated TCP variant separately; it cannot satisfy SI06.
 
-**Web-client integration:** expose a diagnostic page showing configured/effective serial settings, open/closed/error status, exact hex TX/RX chunks, timestamps, and safe I/O failures. Open/close and explicitly supplied byte writes use the diagnostic HTTP routes; one transport owner buffers reads for inspection. The browser shall not infer motor movement from a write or parse SDN messages in this milestone. Invalid hex sends zero bytes. Closing/cancellation releases pending work. Retain the page after Milestone 1. From Milestone 2 display byte data from SdnApi-owned receive/write hooks; protocol queries/commands use SdnApi, and from Milestone 3 movement uses Controller policy. Reject independent raw writes/open/close while another owner is active; retain read-only views and supported verification rather than hiding the whole diagnostic interface. Hardware tests retain the rig/allowlist policy.
+**Web-client integration:** expose a diagnostic page showing the configured gateway endpoint, connection state, independently verified gateway settings or unknown, exact hex TX/RX chunks, timestamps, and safe I/O failures. Use one owner for the TCP connection. On the real rig, diagnostic writes are limited to approved non-moving fixtures; valid hex alone is not authorization. The browser shall not infer motor movement or parse SDN messages in this milestone. Invalid input sends zero bytes. Closing/cancellation releases pending work. From Milestone 2 display byte data from SdnApi-owned hooks; from Milestone 3 movement uses Controller policy. Reject independent writes or connection changes while another owner is active.
 
 ##### CurtainControl web server interface
 
@@ -391,7 +390,7 @@ The same open/read/write/close contract shall be implementable by a byte fake an
 
 See API Contract for concrete routes and statuses. From Milestone 3, normal movement/policy handlers call Controller only and never alter its models/private dictionaries. Milestone 1/2 diagnostics use their active module interface; retained diagnostics share the current owner and never create a competing serial reader/writer. HTTP statelessness applies to transport requests; authoritative control state stays in Controller once integrated in Milestone 3. Earlier diagnostics own only bounded transport/server observations.
 
-**Required executable example (EX04):** in Milestone 1 start the production CurtainControl web server with only SerialInterface, verify static assets/readiness/serial diagnostics/live updates, disable optional collection when unused, and shut down cleanly. In Milestone 3 extend this same example with Controller: submit an idempotent target, inspect decision/operation identity, receive feedback-derived WebSocket progression, recover from reconnect using an HTTP snapshot, and repeat the key without another movement. Verify invalid input, redaction, and safe errors. Keep separate deterministic and explicitly configured real-driver runs; record which portions are applicable by milestone.
+**Required executable example (EX04):** in Milestone 1 start the production CurtainControl web server with only the TCP byte backend enabled for diagnostics; verify static assets, readiness, diagnostics and live updates, disable optional collection when unused, and shut down cleanly. In Milestone 3 extend this same example with Controller: submit an idempotent target, inspect decision/operation identity, receive feedback-derived WebSocket progression, recover from reconnect using an HTTP snapshot, and repeat the key without another movement. Verify invalid input, redaction, and safe errors. Keep isolated and authorized real-gateway runs separate.
 
 **Web-client integration:** Milestone 1 delivers server/serial diagnostics. From Milestone 3 extend the same application with room/group/curtain tiles, position controls, targets/actual/convergence, protection, stop/resume, and WebSocket/polling/error displays. Retain the shared Manual web control and Web Interface requirements; all policy originates in Controller.
 
@@ -399,18 +398,18 @@ See API Contract for concrete routes and statuses. From Milestone 3, normal move
 
 | Name | Test description | Interface tested |
 |---|---|---|
-| SI01 — Driver settings | Verify port, 4800/8/odd/1 defaults, disabled flow control, and finite I/O timeouts through an injected driver. | SerialInterface.open() |
-| SI02 — Ordered writes | Concurrent complete writes remain ordered and uninterleaved; short writes and driver failures raise typed errors. | SerialInterface.write() |
-| SI03 — Chunked reads | Preserve exact bytes across fragmented/coalesced reads without adding frame interpretation. | SerialInterface.read() |
-| SI04 — Lifecycle and responsiveness | Exercise open/read/write failures, repeated close, pending I/O cleanup, and event-loop responsiveness. | SerialInterface lifecycle |
-| EX01 — Serial interface example | Execute production real-driver read-only acceptance with captured evidence under SI06, plus a separate deterministic fake-driver error/cleanup variant. Record backend and results separately. | Production SerialInterface / rig and isolated fake-driver examples |
+| SI01 — Connection settings | Verify endpoint validation, finite socket deadlines, and no connection on construction. Gateway serial settings are verified independently under SI06. | TCP backend construction and open |
+| SI02 — Ordered writes | Concurrent writes remain ordered and uninterleaved; failures are typed and indeterminate writes are not replayed. | TCP backend write |
+| SI03 — Chunked reads | Preserve exact bytes across fragmented/coalesced reads without adding frame interpretation. Report EOF as a typed failure. | TCP backend read |
+| SI04 — Lifecycle and responsiveness | Exercise connection refusal, read/write failures, cancellation, repeated close, pending I/O cleanup, and fresh reconnect. | TCP backend lifecycle |
+| EX01 — Gateway example | Run an isolated TCP exchange and a separate approved production-gateway read-only exchange. Record evidence separately. | TCP backend, isolated peer, and gateway rig |
 
 S10 and read-only hardware case H02 subsequently verify this contract within SdnApi and on a configured rig. Physical serial acceptance remains separate from fake-driver acceptance.
 
 | Name | Test description | Interface tested |
 |---|---|---|
 | SI05 — Browser diagnostics | Open/close the Milestone 1 driver through routes; inspect exact buffered chunks/timestamps and WebSocket updates with polling fallback; invalid input writes nothing. Retain the page later using active SDN/Controller ownership. | Production assets, transport/SDN hooks, WS /events and HTTP |
-| SI06 — Real serial acceptance | Open the production adapter with a validated read-only rig; send an approved safe fixture, record genuine received chunks/effective settings, test finite cleanup, and retain captured evidence. No mock fallback may pass this case. | SerialInterface / production driver and rig |
+| SI06 — Real serial acceptance | Verify the production gateway and adapter settings, send an approved non-moving fixture, record genuine TX/RX, verify on-wire timing and bounded cleanup. No TCP loopback, local-driver result, or mock fallback may pass this case. | TCP backend / ser2net / read-only rig |
 
 ##### Application and web validation
 
@@ -420,7 +419,7 @@ Milestone 1 acceptance covers actual serial transport, web startup/readiness/ass
 
 #### Design
 
-Keep one driver handle and one write-serialization lock in the transport. Isolate blocking pyserial operations from asynchronous callers. The transport has no dependency on SdnApi, controller classes, the scheduler, or FastAPI.
+Keep one active gateway connection and serialize writes in the TCP backend. The backend does not import SdnApi, controller classes, the scheduler, or FastAPI.
 
 Organize CurtainControl as the application/web-server layer, with curtain_control.py as its executable entry point and helpers for configuration, hosting, routes, static views, diagnostics, and reporting. The application calls Controller.start/close/reload for control-system integration and supplies validated settings/dependencies; Controller coordinates its attached SDN, scheduler, weather, repository, and control tasks. Retain useful existing application and component code. Keep request normalization and safe response serialization in the web server, and operational policy/state in Controller. Use clear interfaces within one process unless an external service is explicitly configured.
 
@@ -502,7 +501,7 @@ The supplied files represent different protocol generations and document scopes.
 | Transmit length | Fixed header plus command DATA. | Explicit total length of 11–32 bytes. | **Partially aligns with both.** JavaScript computes `11 + DATA length` but does not enforce the documented maximum. | Keep the JavaScript length calculation and add the documented 11–32-byte validation before construction. Reject oversize payloads rather than truncating or transmitting them. |
 | Receive length | Length is obtained from the header. | Same, including variable-length reports. | **Different from both.** The parser uses incorrect offsets/calls and an incorrect 11–16-byte assumption. | Do not port the parser. Implement bounded incremental framing for 11–32-byte messages, validate length before allocation, validate checksum before decoding, and recover from noise without losing the next valid frame. |
 | Address byte order | Source and destination addresses are LSBF. | Source and destination addresses are LSBF. | **Different from both.** Destination is LSBF and inverted; source is MSB-first and uncomplemented. | **JavaScript day-to-day priority:** preserve the JavaScript source and destination encoding in `SdnMsg` for routine movement. Use non-palindromic golden fixtures and real captures to make the discrepancy visible. **Protocol-correct encoding remains unresolved until hardware evidence identifies what the installed motors accept.** |
-| Serial configuration | 4800 baud, 8 data bits, odd parity, one stop bit. | Same. | **Both in intent.** JavaScript requests 4800/8/O/1, although its `databits` and `stopbits` option spelling must be verified against the installed serial library version. | **Shared/reliability priority:** configure pyserial explicitly for 4800/8/O/1, no flow control, finite read/write timeouts, and half-duplex direction handling appropriate to the adapter. Verify effective settings after opening the port. |
+| Serial configuration | 4800 baud, 8 data bits, odd parity, one stop bit. | Same. | **Both in intent.** JavaScript requests 4800/8/O/1. | Configure ser2net for 4800/8/O/1, no flow control, and the adapter's half-duplex direction handling. Verify effective settings on the gateway. |
 | Device type | ST30/Sonesse 30 is NodeType `0x02`. | Ø30 DC family is NodeType `0x02`. | **Both.** JavaScript uses `ST30 = 0x02`. | Use `0x02` for the configured ST30/Sonesse 30 profile. Reject unsupported device types rather than silently transmitting. |
 | Group addressing | GroupID is placed in source and destination is zero. | Same logical convention. | **Both logically, but not at the wire level.** JavaScript applies its nonstandard source order/non-inversion to the GroupID. | Preserve the JavaScript logical and wire encoding for existing group open/close commands. Verify every member individually after transmission; do not issue group GET requests that can produce reply collisions. |
 | Device-management IDs | GET requests use `0x40/0x41/0x45/0x4C`; SET and POST occupy their documented ranges. | Same message-family scheme. | **Different from both as named.** JavaScript labels SET-range values `0x50/0x51/0x55` as GET commands and uses `0x5C` instead of documented serial-number GET `0x4C`. | Do not implement the mislabeled JavaScript constants. Device discovery, labeling, and group-table configuration are outside routine control and remain disabled until independently specified and tested. **Conflicting JavaScript names have no safe compatibility value.** |
@@ -597,7 +596,7 @@ Use one command method and two query methods with distinct responsibilities:
 
 | Interface | Behavior |
 |---|---|
-| `SdnApi.__init__(backend_config, serial_interface=None, simulator=None, recorder=None, clock=None)` | Validate `backend_config.mode` as `real` or `simulated` and select exactly one backend. Real mode requires `SerialInterface` and forbids `SdnSim`; simulated mode requires `SdnSim` and forbids opening an OS serial port. Injected instances support testing, but configuration and instance type must agree or initialization fails. |
+| `SdnApi.__init__(backend_config, backend, recorder=None, clock=None)` | Validate `backend_config.mode` and use exactly one matching byte backend. Real mode uses the TCP backend for `ser2net`; simulated mode uses `SdnSim` and cannot open a serial port or contact a gateway. Isolated tests may inject a byte fake. |
 | `SdnApi.send(request: MovementRequest) -> None` | Receive a controller-resolved address/action, encode and write a supported movement command. Return after transmission; raise typed validation/transport errors. Application source, protection, and schedule fields must not cross this boundary. |
 | `SdnApi.get_position(address: int, timeout: float) -> MotorFeedback` | Query a motor and return decoded raw percentage with receipt metadata after a matching validated reply. Raise typed timeout/transport/protocol errors. The controller applies configured percentage inversion. |
 | `SdnApi.get_status(address: int, timeout: float) -> MotorFeedback` | Query a motor and return supported idle/opening/closing/stopped/fault status with receipt metadata. Unsupported status feedback is explicitly unavailable. |
@@ -606,8 +605,8 @@ Use one command method and two query methods with distinct responsibilities:
 | `SdnApi.decode_frame(raw: bytes) -> SdnFrame` | Validate complete frame length/checksum and decode fields. |
 | `SdnApi.feed_received_data(data: bytes) -> list[SdnFrame]` | Accumulate fragments and recover complete frames from a bounded buffer. |
 | `SdnApi.received_frames()` | Async stream of valid raw frames for diagnostics and decoded `MotorFeedback` for supported observations, including unsolicited replies. Use explicit event types so diagnostics cannot be mistaken for observations. |
-| `SerialInterface.open()/close()/read()/write()` | Serial transport lifecycle and bytes only. |
-| `SdnSim.open()/close()/read()/write()` | Provide the same asynchronous byte-transport contract as `SerialInterface`; `write` consumes complete raw controller frames and `read` yields scheduled raw device-response chunks. |
+| TCP backend `open()/close()/read()/write()` | Gateway connection lifecycle and bytes only. |
+| `SdnSim.open()/close()/read()/write()` | Provide the same asynchronous byte-transport contract; `write` consumes complete raw controller frames and `read` yields scheduled raw device-response chunks. |
 
 Remove the generic `execute()`/`SdnResult` layer: command transmission errors are exceptions, query methods return decoded feedback with metadata, and application progress belongs in `Operation`. The controller calls `send()` only after resolving names and verifying supported target capabilities. Query methods own request construction, timeout, and reply matching.
 
@@ -624,11 +623,11 @@ Remove the generic `execute()`/`SdnResult` layer: command transmission errors ar
 | Checksum | Sum, modulo 65536, every already-constructed frame byte before the final two checksum bytes, including the uncomplemented source bytes. Store the checksum most-significant byte first and do not complement either checksum byte. |
 | Addressing | Point-to-point helpers pass the controller source address and motor destination. Group helpers pass the GroupID as the source and zero as the destination. `SdnMsg` encodes the supplied values and does not resolve names or decide addressing mode. |
 | Errors | Raise `SdnValidationError` for invalid caller input. Frame creation must not partially write, log secret/configuration content, access hardware, or convert validation errors into transport errors. |
-| Dependencies | Depend only on protocol constants/field definitions, the command and device-type enums, the checksum operation, and validated primitive inputs. It must not depend on FastAPI, `CurtainController`, `SerialInterface`, configuration files, Pydantic model serialization, clocks, or asynchronous tasks. |
+| Dependencies | Depend only on protocol constants/field definitions, the command and device-type enums, the checksum operation, and validated primitive inputs. It must not depend on FastAPI, `CurtainController`, the TCP backend, configuration files, Pydantic model serialization, clocks, or asynchronous tasks. |
 | Callers | `encode_request`, position/status query builders, and future explicitly enabled command helpers call `SdnMsg`. `send` and query methods pass its returned frame to the selected real or simulated backend `write`; no caller may duplicate frame layout or checksum logic. |
 | Verification | Compare every supported helper's output with fixtures captured from JavaScript `SomfyMsg`. Include empty and maximum permitted DATA, motor/group addressing, boundary 24-bit addresses, a non-palindromic source address, payload byte values `00`, `7F`, `80`, and `FF`, checksum carry/wrap, determinism, input immutability, and every validation failure. Fixtures must be generated independently of the Python function under test. |
 
-**Required executable example (EX02):** start production SdnApi over the configured real SerialInterface; validate a non-palindromic golden request, query an allowlisted motor, and verify independent position/status reply bytes, identity, metadata, and finite timeouts; close in a finally block. Repeat with a byte fake for fragmentation/corruption/late-reply cases. Link to S01/S05/S07/S08/S10 and H02; hardware queries use captured/documented fixtures. SdnSim is not required until Milestone 4.
+**Required executable example (EX02):** start production SdnApi through the configured ser2net gateway; validate a non-palindromic golden request, query an allowlisted motor, and verify independent position/status reply bytes, identity, metadata, and finite timeouts; close in a finally block. Repeat with a byte fake for fragmentation/corruption/late-reply cases. Link to S01/S05/S07/S08/S10 and H02; hardware queries use captured/documented fixtures. SdnSim is not required until Milestone 4.
 
 **Web-client integration:** provide a same-origin diagnostic view of backend readiness, supported request fields, transmission results, decoded observations, and safe protocol/timeout errors. Display transmitted and decoded-observation outcomes separately; verified movement is introduced by Controller in Milestone 3. This view must use adapter routes and cannot call Python components directly. Retain these protocol views in the web server introduced in Milestone 1; add normal curtain controls in Milestone 3 with all policy/state owned by Controller.
 
@@ -647,7 +646,7 @@ Remove the generic `execute()`/`SdnResult` layer: command transmission errors ar
 | S07 — Position and status replies | Decode documented replies, register waiter before write, match command/address, and deliver feedback to both query and controller. | `get_position()`, `get_status()`, `received_frames()` |
 | S08 — Query timeout and late reply | Time out silently unavailable motors; clean waiter; process late/unmatched/duplicate frames without satisfying the wrong query or leaking resources. | `get_position()`, `get_status()`; query matching |
 | S09 — Query serialization | Submit concurrent polls and commands; assert one pending query, whole-frame writes, and stop/control precedence for real and simulated byte backends. | `SdnApi` query coordination; selected backend `write()` |
-| S10 — Transport lifecycle | Simulate open/read/write errors and disconnect; close/cancel reader and waiters; recover with a new connection; reject zero, multiple, or mode-mismatched backends. | `SerialInterface`/`SdnSim` lifecycle; `SdnApi.__init__()` and lifecycle |
+| S10 — Transport lifecycle | Simulate open/read/write errors and disconnect; close/cancel reader and waiters; recover with a new connection; reject zero, multiple, or mode-mismatched backends. | Shared byte-backend and SdnApi lifecycle |
 
 EX02 shall run automatically using production encoding/parsing and the byte fake. Browser checks verify truthful diagnostics, validation before transmission, and explicit unsupported/unavailable states.
 
@@ -828,7 +827,7 @@ The supporting Pydantic models shall include:
 
 `ScheduleRule.model_json_schema()` and the complete configuration schema shall be generated and checked into the implementation or emitted deterministically for validation/documentation. Both JSON Schema validation and Pydantic construction must accept every valid example and reject every invalid test fixture.
 
-**Required executable example (EX03):** construct production Controller with real SdnApi/SerialInterface, allowlisted rig inventory, finite limits, clock, and an isolated repository; submit an authorized target, record commit-before-send, actual intermediate feedback, coherent stopped completion, and safe cleanup. Link real cases to H01/H03/H04/H06 as applicable. Retain fake-clock variants for stop timeout, conflicting protection, retry exhaustion, and injected weather updates (C02/C05/C06/C16, CC09–CC15, WDC01–WDC04); these do not replace real acceptance.
+**Required executable example (EX03):** construct production Controller with SdnApi over ser2net, allowlisted rig inventory, finite limits, clock, and an isolated repository; submit an authorized target, record commit-before-send, actual intermediate feedback, coherent stopped completion, and safe cleanup. Link real cases to H01/H03/H04/H06 as applicable. Retain fake-clock variants for stop timeout, conflicting protection, retry exhaustion, and injected weather updates (C02/C05/C06/C16, CC09–CC15, WDC01–WDC04); these do not replace real acceptance.
 
 **Web-client integration:** show targets separately from actual percentages, motion, freshness, convergence, and operation outcomes; submit and inspect targets/stop through the Milestone 3 adapter. Acceptance/transmission is never displayed as completed movement. Retain these Controller views in the existing web server through all later milestones.
 
@@ -913,13 +912,13 @@ Simulation accepts explicit validated topology/scenario/timing inputs and the by
 | Area | Required behavior |
 |---|---|
 | Device topology | Load validated simulated motors, NodeIDs, GroupIDs, device type/profile, initial position/status, supported commands, travel speed, and feedback capabilities from configuration. Reject duplicate addresses, unknown group members, broadcast targets, and unsupported profiles. |
-| Raw input | Accept exactly the bytes that real mode would pass to `SerialInterface.write`. Validate length, checksum, command, destination/group membership, and supported payload before changing simulated state. Invalid requests produce the configured real-device behavior—normally silence or a documented NACK—and never become successful state changes. |
+| Raw input | Accept the same SDN bytes `SdnApi` would send to the gateway in real mode. Validate length, checksum, command, destination/group membership, and supported payload before changing simulated state. Invalid requests produce the configured real-device behavior—normally silence or a documented NACK—and never become successful state changes. |
 | Stateful movement | Model open, close, stop, and percentage movement over monotonic time. Position, direction, running/stopped state, status cause, and group-member state must evolve independently and consistently. A fixed seed makes all configured variation reproducible. |
 | Raw output | Produce the same raw serial values as the configured real device profile: command/report ID, address fields, payload values, inversion, length, checksum, ACK/NACK policy, and optional fields. Responses are byte chunks delivered through `read`; callers may not receive pre-decoded objects. Simulator response encoding shall be verified against independent documented or captured fixtures rather than using the production decoder as its oracle. |
 | Timing | Model bus-idle delay, request-to-first-response latency, inter-byte/chunk timing, movement duration, polling response latency, and optional bounded jitter from a named timing profile. Defaults come from protocol limits until calibrated captures exist. Tests use an injected virtual monotonic clock; interactive simulation defaults to real elapsed time. `time_scale` may accelerate development runs but must be `1.0` for fidelity comparisons. |
 | Collision and faults | Support explicitly configured silence, delayed/late reply, malformed checksum, fragmented/coalesced chunks, offline motor, blocked movement, and disconnect scenarios. Fault injection is disabled unless named in the simulation scenario and recorded in the trace. |
 | Lifecycle | `open` resets or restores only the configured scenario state, increments a simulated connection generation, and starts no OS serial device. `close` cancels scheduled replies and pending movement tasks deterministically. No scheduled response may be emitted after close. |
-| Isolation | Simulator state and traces must not alter `config.yaml`, real motor state, or real capture files. Simulated mode must never instantiate or probe `pyserial`, even if a serial device path is present. |
+| Isolation | Simulator state and traces must not alter `config.yaml`, real motor state, or real capture files. Simulated mode opens no serial device and does not contact ser2net. |
 
 #### Interface
 
@@ -937,7 +936,7 @@ Simulation accepts explicit validated topology/scenario/timing inputs and the by
 
 | Name | Test description | Interface tested |
 |---|---|---|
-| SIM01 — Backend selection | Construct `SdnApi` in real and simulated modes; select exactly one matching backend, reject invalid combinations, and prove simulated mode never opens/probes a serial port. | `SdnApi.__init__()`; `SdnSim`; `SerialInterface` spy |
+| SIM01 — Backend selection | Select exactly one matching backend, reject invalid combinations, and prove simulated mode neither connects to a gateway nor opens a serial port. | SdnApi, SdnSim, and gateway-connect spy |
 | SIM02 — Stateful motor movement | Open, close, set percentage, poll during travel, and stop; verify monotonic position, direction/status/cause, terminal state, and independent group members. | `SdnSim.write/read`; virtual clock; production `SdnApi` |
 | SIM03 — Raw response fidelity | Compare simulator response frames with independent documented/hardware fixtures for IDs, addresses, payload layout, inversion, length, checksum, and optional fields. | `SdnSim` response encoder; `SdnApi.decode_frame()` |
 | SIM04 — Timing model | Verify bus-idle, first-response, chunk/inter-byte, polling, and travel timing at boundary values and with seeded jitter; `time_scale=1.0` preserves comparison timing. | `SdnSim`; injected virtual clock; timing profile |
@@ -964,7 +963,7 @@ The scheduling sub-module calculates timed/celestial occurrences from supplied r
 
 Schedules shall support the legacy timer concepts: a one-time ISO date/time, Unix-millisecond timestamp, standard five-field cron expression, and celestial events with an offset. Celestial events include sunrise/sunset, all three twilight levels, and lunar boundaries/predicates. Edge-triggered rules may use weather, outside temperature, and registered environmental observations with typed conditions. Each rule declares one target action and explicit timezone/freshness/debounce/cooldown/missing-data behavior as applicable. The scheduler computes the next time event, sleeps interruptibly, and recomputes after delivery, local-date boundary, or configuration reload. Controller independently evaluates observation edges. It must isolate/log rule/provider errors and continue evaluating later events.
 
-The legacy hard-coded/test alternating commands shall not be carried forward. Every autonomous action must be explicitly represented in configuration. The scheduler delivers a due ScheduledOccurrence directly to the Controller integration callback; Controller evaluates conditions and normalized intent; it shall not call SdnApi or SerialInterface or decide protection/desired state. Occurrence, missed-event, solar, and predicate behavior is defined in Milestone 5; durable deduplication and target conflict policy are defined in Milestone 3.
+The legacy hard-coded/test alternating commands shall not be carried forward. Every autonomous action must be explicitly represented in configuration. The scheduler delivers a due ScheduledOccurrence directly to the Controller integration callback; Controller evaluates conditions and normalized intent. The scheduler shall not call SdnApi or its byte backend or decide protection/desired state. Occurrence, missed-event, solar, and predicate behavior is defined in Milestone 5; durable deduplication and target conflict policy are defined in Milestone 3.
 
 ##### Autonomous scheduling and solar control
 
@@ -1214,7 +1213,7 @@ Use small support classes with one state/policy owner. CurtainController keeps t
 
 | Component | Ownership |
 |---|---|
-| SerialInterface | Real asynchronous byte transport only. |
+| TCP byte backend and ser2net | The Python backend owns its TCP session; ser2net owns the OS serial device. |
 | SdnApi | Protocol encoding, one receive loop, bounded parser/query state, and backend-boundary recorder hooks. |
 | CurtainController | System integration and control: coordinate SDN/scheduler/weather/repository, desired/actual state, operations, policy/protection, environmental decisions, and bounded convergence. |
 | CurtainControl web server | Overall application lifecycle/configuration, HTTP hosting, browser views/assets, diagnostics, reporting access, request handling, and safe presentation of Controller results. |
@@ -1235,7 +1234,7 @@ This section refines the shared [Overall System Definition](#overall-system-defi
 |---|---|
 | curtain_control.py | Process entry point for the CurtainControl application/web server: CLI/configuration bootstrap, launch, and application shutdown. Server helpers implement hosting, routes, views, and reporting access. |
 | config.py | Validated component settings, YAML/credential file boundary, atomic configuration writes, and active-component destination checks. |
-| serial_interface.py | SerialInterface byte-transport contract. |
+| TCP byte backend | Asynchronous raw TCP client for the ser2net gateway. |
 | sdn_api.py | SdnApi codec/parser/query coordination and optional capture hooks. |
 | controller.py | CurtainController system integration/control, target/actual/policy/operation models, component coordination, and an injected atomic operational-state repository. |
 | CurtainControl web server | Overall application and web interface, implemented in curtain_control.py and appropriate server/helper modules, optionally curtain_control.py. Invokes Controller system integration/control through public interfaces. |
@@ -1257,7 +1256,8 @@ flowchart LR
     Controller <--> Memory[Target / Actual / Policy Memory]
     Controller <--> State[Atomic control-state repository]
     Controller <-->|commands / typed feedback| SDN[SdnApi]
-    SDN <-->|real bytes| Serial[SerialInterface]
+    SDN <-->|real bytes| TCP[TCP byte backend]
+    TCP <-->|raw TCP| Serial[ser2net]
     SDN <-->|simulated bytes| Sim[SdnSim]
     Serial <--> Motors[Somfy motors]
     Controller -->|HTTP snapshot query| Sensor[WeatherSensor]
@@ -1281,7 +1281,7 @@ Arrows denote allowed calls/data flow, not a mandatory separate process per comp
 | Scheduler | ScheduledOccurrence via injected on_occurrence callback | Controller validates/deduplicates/evaluates/adopts intent through the same policy admission as external requests; no HTTP server dependency. |
 | CurtainController | MovementRequest | Internal execute boundary -> SdnApi.send. No web server or provider chooses raw commands. |
 | CurtainController | Address + timeout | SdnApi.get_position/get_status; MotorFeedback retains identity/receipt times. |
-| SdnApi | Complete raw TX and arbitrary RX chunks | One SerialInterface or SdnSim backend. |
+| SdnApi | Complete raw TX and arbitrary RX chunks | One TCP backend for ser2net or one SdnSim backend. |
 | SdnApi | Valid MotorFeedback | Controller observes actual state exactly once. |
 | CurtainController | Validated ControlStateDocument | Small atomic repository persists targets/protection/handled keys before corresponding movement. |
 | WeatherSensor | WeatherSnapshot via GET /weather | Controller's injected HTTP client obtains updates; Controller alone evaluates rules and changes targets. |
@@ -1350,8 +1350,8 @@ The web server exposes HTTP commands/cached reads and the WS /events subscriptio
 | GET / and /static/{path} | Same-origin production browser assets, delivered incrementally from Milestone 1. |
 | GET /health | Selected stage, active components, backend/observation/reporting health; no motion. |
 | WS /events | on-demand live channel subscription with atomic initial snapshot, owner session/sequence, bounded delivery, gap/reconnect resynchronization, and HTTP fallback. Subscriptions cause no movement or independent provider/serial I/O. |
-| GET /diagnostics/serial | Milestone 1 cached settings/status and bounded TX/RX history. |
-| POST /diagnostics/serial/open, /close, /write | Milestone 1 explicit lifecycle/validated bytes. Retain diagnostic routes/views later; reject independent raw writes/lifecycle while SDN owns the adapter and use its query/command contract. |
+| GET /diagnostics/serial | Milestone 1 cached gateway endpoint, connection state, and bounded TX/RX history; report serial settings as unknown unless independently verified. |
+| POST /diagnostics/serial/open, /close, /write | Milestone 1 explicit gateway connection lifecycle and approved fixture writes on real hardware. Retain diagnostic routes/views later; reject independent writes or connection changes while SDN owns the session. |
 | POST /diagnostics/sdn/queries or /commands | Milestone 2 verified typed protocol operations through SdnApi. From Milestone 3 movement uses Controller admission; read-only queries share SDN arbitration and snapshots. |
 | GET /diagnostics; GET /diagnostics/{component} | Retained cached port/protocol/device/controller/automation/weather health and enabled-detail status; inactive channels identify their milestone without starting them. |
 | PUT /diagnostics/{component}/collection | Validated bounded opt-in collection configuration; disabling releases optional work without stopping required monitoring/verification. |
@@ -1423,12 +1423,12 @@ sdn:
       - motor: "Stairs East"
         initial_position_percent: 0
         travel_time_seconds: 20
-serial:
-  port: "/dev/ttyUSB0"
-  baudrate: 4800
-  bytesize: 8
-  parity: "odd"
-  stopbits: 1
+gateway:
+  host: "127.0.0.1"
+  port: 2000
+  connect_timeout_seconds: 2
+  write_timeout_seconds: 2
+  close_timeout_seconds: 2
 control:
   state_file: "/var/lib/curtain-control/control-state.json"
   startup_target_policy: "fresh_actual_if_missing"
@@ -1519,7 +1519,7 @@ schedules:
       source: "environment"
 ```
 
-`sdn.mode` is required and is exactly `real` or `simulated`. `SdnApi` receives this validated configuration as its initialization parameter. Real mode requires valid serial settings and constructs/injects only `SerialInterface`. Simulated mode requires a complete simulation profile and constructs/injects only `SdnSim`; a serial section may remain for later deployment but is neither opened nor probed. Recording may be enabled in either mode. Relative recording paths resolve against the configuration-file directory; configuration updates must not overwrite trace files.
+`sdn.mode` is required and is exactly `real` or `simulated`. Real mode requires validated `gateway` settings and injects only the TCP backend. The application does not configure the OS serial port; that belongs to `ser2net`. Simulated mode requires a complete simulation profile and injects only `SdnSim`; it does not probe any configured gateway. Recording may be enabled in either mode. Relative recording paths resolve against the configuration-file directory; configuration updates must not overwrite trace files.
 
 Simulation configuration validates a fixed integer seed, positive `time_scale`, named/versioned timing profile, one simulated state entry per configured motor, initial position `0..100`, positive travel time, supported capabilities, and optional explicitly named fault scenarios. Fidelity comparison requires `time_scale=1.0`. Timing profiles contain protocol-limit defaults and declared response/chunk/movement behavior. Real-trace calibration and comparison tolerances belong to the deferred fidelity extension and are not required for active simulator startup. Unknown timing profiles, duplicate simulated devices, missing configured motors, or scenarios targeting unknown motors are startup errors.
 
@@ -1691,8 +1691,8 @@ The following requirements define the Python scope and retain their existing acc
 
 | Milestone | Required acceptance evidence | Complementary verification |
 |---|---|---|
-| 1 | SI06 and EX01 real SerialInterface/driver with approved non-moving rig fixtures; EX04/SI05 production server and serial diagnostics against that same owner. | Isolated fake driver for open/short-write/read/cancellation failures and HTTP/WebSocket lifecycle. |
-| 2 | H02/DC02 and EX02 real SdnApi over SerialInterface: captured replies, identity/status, timing, and query cleanup. Only explicitly supported/allowed commands. | Independent golden bytes, parser corruption/fragmentation, query races/timeouts; no SdnSim required. |
+| 1 | SI06 and EX01 through the production TCP backend and ser2net with approved non-moving rig fixtures; EX04/SI05 through the same gateway owner. | Isolated TCP peer or injected stream for failures and HTTP/WebSocket lifecycle. |
+| 2 | H02/DC02 and EX02 through SdnApi and ser2net: captured replies, identity/status, timing, and query cleanup. Only explicitly supported/allowed commands. | Independent golden bytes, parser corruption/fragmentation, query races/timeouts; no SdnSim required. |
 | 3 | EX03 and applicable H01/H03/H04/H06 for real motion/stop/group/live verification through Controller; H05 only on a rig explicitly allowing interruption. | Controller policy/retry/concurrency/weather-fixture fault tests on byte fakes. |
 | 4 | SIM01–SIM06 and existing controller/server/diagnostic contracts over SdnSim. | Continue recording separately requested hardware evidence; simulation does not replace Milestones 1–3. |
 | 5–7 | Owning milestone's rules/weather/reporting tests on production code and isolated observations/provider responses; integrated control can use SdnSim. | Hardware runs remain explicit; provider tests do not depend on a live weather service. |
@@ -1715,10 +1715,10 @@ For mocked tests, use a fake byte transport, scripted reply frames, and injected
 | A04 — Slow/disconnected reader | Overflow a bounded WebSocket queue, disconnect/resync the reader, and exercise slow fallback reads; no client blocks monitoring/stop or creates unbounded buffers. | Live subscriptions and cached HTTP routes |
 | A05 — Mid-motion disconnect | Motor/backend disconnect updates cached health and operation failure; HTTP polls show it without blind retry; reconnect refreshes actual feedback. | Controller lifecycle and HTTP reads |
 | A06 — Session and stale-state updates | Freshness changes without new frames produce cached/live updates; Controller restart requires a full snapshot and invalidates prior-session operation IDs; out-of-order WS/HTTP data is ignored. | Controller clock; WS /events; HTTP snapshots/operations |
-| R01 — Mock communication contract | Run production codec/parser/controller over a byte-level fake with chunking/delay/fault injection; assert no OS serial port opens. | `SerialInterface` contract; full SDN stack |
+| R01 — Mock communication contract | Run production codec/parser/controller over a byte-level fake with chunking/delay/fault injection; assert no OS serial port opens and no configured gateway is contacted. | Shared byte contract; full SDN stack |
 | R02 — Capture replay | Replay independently captured request/response fixtures through the fake transport; verify decoded state against recorded expected values. | Codec, parser, feedback, controller observation |
 | H01 — Hardware feedback acceptance | On a permitted rig, confirm response layouts, position convention, actual movement/stop, group addressing, and polling turnaround. | Real `send()`, `get_position()`, `get_status()`, serial adapter |
-| H02 — Read-only communication | Open only the configured adapter and query allowlisted motors; confirm reply addresses, checksum, response latency, capabilities, and serial settings. | Real `get_position()`, `get_status()`, `SerialInterface` |
+| H02 — Read-only communication | Connect only to the configured gateway and query allowlisted motors; confirm reply addresses, checksum, response latency, capabilities, and independently verified gateway serial settings. | Real `get_position()` and `get_status()` through ser2net |
 | H03 — Real movement and stop | On an allowed motor, move within configured limits, observe intermediate state, stop while moving, and verify stopped feedback. | Real controller movement/stop; SDN commands/queries |
 | H04 — Real group verification | Move an explicitly configured test group and verify each member; report member outcomes and ensure no target outside the allowlist is addressed. | Group `send()`; per-member position/status queries |
 | H05 — Real communication interruption | On a dedicated test rig, interrupt/restore the adapter or designated motor connection; verify stale/offline state, no blind retry, and fresh reconnect observations. | Real transport lifecycle; controller verification/events |
@@ -1733,13 +1733,13 @@ Use the byte-backend boundary owned by `SdnApi`. Runtime configuration selects `
 |---|---|---|---|
 | `mock` (default) | Scripted motor behavior | Byte-level fake transport; no port access | Deterministic schemas, fault cases, parser recovery, state transitions, API/live workflows. |
 | `simulated` | Stateful configured `SdnSim` motors | Production simulator emits raw response chunks and modeled timing; no port access | Full no-hardware runtime, stateful movement/polled snapshots, reproducible timing/faults, and optional raw trace generation. |
-| `hardware` | Allowlisted real Somfy motors | Production serial adapter and actual RS-485 bus | Verify physical movement, genuine response layouts, electrical/serial communication, and live reported state. |
+| `hardware` | Allowlisted real Somfy motors | Production TCP backend through ser2net, the configured adapter, and the actual RS-485 bus | Verify physical movement, genuine response layouts, electrical/serial communication, and live reported state. |
 
 ```mermaid
 flowchart LR
     Tests[Milestone-isolated behavior cases] --> Fake[Injected byte fake]
     Tests --> Sim[SdnSim from Milestone 4]
-    Tests --> Real[Allowlisted serial rig]
+    Tests --> Real[TCP backend / ser2net / allowlisted rig]
     Fake --> SDN[SdnApi]
     Sim --> SDN
     Real --> SDN
@@ -1756,7 +1756,7 @@ Mocked communication uses independent documented/captured response frames; echoi
 
 Register mock, simulated, hardware, and motion markers and milestone-aware selection (--phase=1..7 or equivalent isolated test targets). Default unit runs remain hardware-free; explicit milestone acceptance selects the required rig cases and cannot fall back to mocks. Milestone-aware collection avoids importing later modules before they exist. Add --backend=mock|simulated|hardware, --sim-config=PATH, --rig-config=PATH, and --allow-motion when their milestone is implemented. Retain the fidelity marker/--real-trace only for explicitly deferred comparison tests, deselected from active acceptance. Backend-aware collection explicitly selects applicable tests: default mock collection cannot open a real port. Simulated mode must fail if its profile/scenario is invalid and never probe a port. Hardware mode must fail preflight when the requested adapter/motors/profile are missing or unusable; it must never silently fall back or report a skip as successful acceptance. Real movement commands are disabled unless `--allow-motion` and a valid allowlisted profile are both supplied.
 
-The rig profile is a separate validated JSON document containing adapter port/serial parameters, allowed motor/group addresses and supported feedback capabilities, safe test percentage range, maximum travel/query times, and intended movement test cases. Reject groups containing a motor outside the allowlist, broadcast targets, duplicate identities, and commands outside test limits before writing. Disable unrelated Scheduler/web command sources and competing processes; give the test composition exclusive adapter ownership. A declared diagnostic/HTTP acceptance client may use the same test-owned application; unrelated commands remain rejected. Read-only hardware tests may transmit position/status queries but cannot call movement/stop commands. Test selection and preflight with an injected adapter-open spy: a default run, missing or invalid rig profile, or a motion case selected without `--allow-motion` must not open the real adapter for that run or case. An explicit hardware selection that collects no eligible hardware tests must fail visibly, not report acceptance.
+The rig profile is a separate validated JSON document containing the gateway endpoint, expected adapter identity and serial settings, allowed motor/group addresses and supported feedback capabilities, safe test percentage range, maximum travel/query times, and intended movement test cases. Reject groups containing a motor outside the allowlist, broadcast targets, duplicate identities, and commands outside test limits before writing. Disable unrelated command sources and competing clients; the test composition owns the sole gateway session and `ser2net` owns the adapter. Read-only tests may transmit approved queries but not movement or stop commands. Use an injected connection spy to verify that routine runs, invalid rig profiles, and motion cases without `--allow-motion` never connect. An explicit hardware selection with no eligible tests must fail visibly.
 
 Mark H01, H03, H04, H06 and shared physical movement scenarios as `hardware` and `motion`; H02 is read-only. H05 requires an isolated rig profile permitting communication interruption and shall not interrupt an unrelated running controller. Test fixtures check these conditions before execution, and show unsupported/not-run classification without issuing movement.
 
@@ -1774,7 +1774,7 @@ python -m pytest tests -q --strict-markers --backend=hardware --rig-config=tests
 python -m pytest tests -q --strict-markers --backend=hardware --rig-config=tests/rig.hardware.json --allow-motion -m hardware
 ```
 
-`requirements-dev.txt` shall include `pytest`, `pytest-asyncio`, and `jsonschema`; production `pyserial` is reused by real communication tests. `SdnSim`, trace recording, and scoring use the Python standard library and Pydantic and add no runtime dependency. Coverage reporting with `pytest-cov` is optional; acceptance is passing behavior cases, not a percentage. Provide placeholder `sdn_sim.example.json` and `rig.hardware.example.json`, not production addresses or credentials. Test cases selected for enabled behavior cannot be silently skipped or replaced with placeholders. Backend-inapplicable cases are explicitly deselected and reported, and unsupported hardware capability is not treated as pass.
+`requirements-dev.txt` shall include `pytest`, `pytest-asyncio`, and `jsonschema`. Real communication tests use the production TCP backend and an independently configured `ser2net` service. `SdnSim`, trace recording, and scoring use the Python standard library and Pydantic and add no runtime dependency. Coverage reporting with `pytest-cov` is optional; acceptance is passing behavior cases, not a percentage. Provide placeholder `sdn_sim.example.json` and `rig.hardware.example.json`, not production addresses or credentials. Test cases selected for enabled behavior cannot be silently skipped or replaced with placeholders. Backend-inapplicable cases are explicitly deselected and reported, and unsupported hardware capability is not treated as pass.
 
 The generation report shall map SDN-001..014 to implemented methods and named test results, record failures/remaining uncertainties, and distinguish mock correctness, simulator correctness, measured simulator fidelity, and real-motor/serial verification. Milestone acceptance requires applicable deterministic cases plus real-driver hardware evidence in Milestones 1–3 and SdnSim cases from Milestone 4; deferred fidelity/learning cases are excluded and labeled deferred. If a future authorized extension makes a simulator fidelity claim, it requires a valid real-trace comparison and reports its score; passing simulator tests alone does not establish fidelity. Hardware acceptance requires the requested real-hardware runs to pass; absence of a rig leaves physical and fidelity claims not-run/unverified. Unverified extended SDN commands remain deferred; Controller persistent targets/reconciliation are active requirements from Milestone 3.
 
@@ -1839,7 +1839,7 @@ This allows root to update the credential file and the service group to read it.
 - Python 3.11 or later.
 - `fastapi` and `uvicorn` for the ASGI HTTP server.
 - `pydantic` for request/configuration validation.
-- `pyserial` for RS-485 serial access.
+- `ser2net` on the adapter host for real RS-485 access. The TCP backend uses the Python standard library; real mode does not require `pyserial`.
 - `PyYAML` for safe loading of `creds.yaml`.
 - `croniter` for cron next-event calculations.
 - `astral` for timezone-aware sunrise/sunset calculations.
@@ -1856,7 +1856,6 @@ This allows root to update the credential file and the service group to read it.
 fastapi
 uvicorn[standard]
 pydantic
-pyserial
 PyYAML
 croniter
 astral
@@ -1884,7 +1883,7 @@ The active seven-milestone runtime contains no LLM prompts or in-context-learnin
 | FR-003 | Load applicable motors, groups, SDN backend/serial/simulation/recording settings, location, and schedules from config.yaml. | Valid real and simulated fixtures are normalized and exposed safely through service/config APIs. |
 | FR-004 | Startup loads config.yaml; runtime changes enter only through the API and persist to that same YAML document. No separate configuration update service/watch/reload protocol. | CASE03 and IT-008 verify API validation/persistence, preservation on failure, and external-edit application at next start. |
 | FR-005 | Encode initial open, close, stop, and percentage commands compatibly with verified legacy packet rules. | Golden-byte tests cover supported motor/group commands; extensions are gated by separate capability and payload tests. |
-| FR-006 | In real mode use configured 4,800/8/odd/1 serial defaults and report serial failures safely; simulated mode must not access a serial port. | Backend-selection tests verify effective real settings, simulated no-port behavior, and safe HTTP/backend errors. |
+| FR-006 | Use the configured ser2net gateway in real mode, with 4800/8/odd/1 defaults owned by the gateway. Simulated mode contacts no gateway and opens no serial port. | Verify settings on the gateway, test backend isolation and safe errors, and verify the real byte path on an approved rig. |
 | FR-007 | Serve the dependency-free responsive client from `static/` while retaining HTTP action/snapshot control and no jQuery, Socket.IO, external CDN, or front-end build dependency. | UI01 and package/asset inspection verify routes, content types, local assets, and excluded dependencies. |
 | FR-008 | Validate action targets and values before serial writes. | Invalid action/target/range tests return 4xx and assert zero writes. |
 | FR-009 | Scheduler computes timed/celestial occurrences in Milestone 5 and delivers an internal callback to Controller; Controller evaluates conditions/policy independently of web hosting. | CC03–CC05/CC16 and WDC01–WDC04 verify calculation, condition ownership, deduplication, and callback isolation. |
@@ -2104,7 +2103,7 @@ H07 supplies the separate real/simulator fidelity evidence. A passing offline al
 
 #### Design
 
-Use read-only trace loading, comparability checking, event alignment, component scoring, bounded parameter fitting, and held-out evaluation as internal stages. Depend on Recording schemas and an injected simulator runner/clock, not HTTP, scheduler, CurtainControl, or live SerialInterface. Preserve SdnSim.compare as a delegating compatibility method if implementation is extracted; do not duplicate scoring logic.
+Use read-only trace loading, comparability checking, event alignment, component scoring, bounded parameter fitting, and held-out evaluation as internal stages. Depend on Recording schemas and an injected simulator runner/clock, not HTTP, scheduler, CurtainControl, or a live gateway connection. Preserve SdnSim.compare as a delegating compatibility method if implementation is extracted; do not duplicate scoring logic.
 
 ## Program Capabilities
 

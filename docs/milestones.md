@@ -12,7 +12,7 @@ The [development milestones](curtain-control-requirements.md#development-milesto
 
 | Milestone | Definition |
 | --- | --- |
-| Milestone 1 | [Serial/RS485 interface and web diagnostics](curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client) |
+| Milestone 1 | [ser2net gateway and web diagnostics](curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client) |
 | Milestone 2 | [SdnApi](curtain-control-requirements.md#milestone-2-sdnapi) |
 | Milestone 3 | [Controller](curtain-control-requirements.md#milestone-3-controller) |
 | Milestone 4 | [SdnSim and web client](curtain-control-requirements.md#milestone-4-sdnsim--web-client) |
@@ -26,7 +26,8 @@ Link a task under its parent milestone only when the owning specification identi
 
 | Task | Assignee | Definition |
 | --- | --- | --- |
-| M1-serial-interface | Brad Larson | [Define, implement, and verify SerialInterface](work/m1-serial-interface.md) |
+| M1-serial-interface | Brad Larson | [Direct serial transport (superseded; historical evidence)](work/m1-serial-interface.md) |
+| M1-retire-direct-serial | Brad Larson | [Retire the local driver and document ser2net setup](work/m1-retire-direct-serial.md) |
 | M1-serial-diagnostics | Brad Larson | [Integrate and verify web diagnostics](work/m1-serial-diagnostics.md) |
 
 ## Independent tasks

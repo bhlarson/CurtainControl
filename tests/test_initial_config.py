@@ -5,7 +5,35 @@ import yaml
 
 from curtain_control_app import config
 from curtain_control_app.config import (ConfigError, InitialSettings, load_config, load_credentials,
-                    normalize_sdn_address, utc_timestamp, write_config_atomic)
+                    normalize_sdn_address, utc_timestamp, validate_config, write_config_atomic)
+
+
+@pytest.mark.parametrize(("gateway", "error"), [
+    (None, "real mode requires a gateway section"),
+    ({"host": "127.0.0.1", "port": 65536}, "gateway.port"),
+    ({"host": "127.0.0.1", "port": 2000, "write_timeout_seconds": float("inf")},
+     "gateway.write_timeout_seconds"),
+    ({"host": "127.0.0.1", "port": 2000}, None),
+])
+def test_real_configuration_requires_a_valid_gateway(gateway, error):
+    document = {"schema_version": 1, "sdn": {"mode": "real"},
+                "location": {"latitude": 0, "longitude": 0, "timezone": "UTC"}}
+    if gateway is not None:
+        document["gateway"] = gateway
+    if error is not None:
+        with pytest.raises(ConfigError, match=error):
+            validate_config(document)
+    else:
+        assert validate_config(document).gateway is not None
+
+
+def test_simulated_configuration_does_not_require_gateway():
+    settings = validate_config({
+        "schema_version": 1, "sdn": {"mode": "simulated", "simulation": {}},
+        "location": {"latitude": 0, "longitude": 0, "timezone": "UTC"},
+    })
+    assert settings.gateway is None
+    assert settings.sdn.simulation is not None
 
 
 def test_case02_minimal_yaml_requires_no_later_settings(tmp_path):

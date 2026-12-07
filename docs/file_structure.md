@@ -15,7 +15,6 @@ This is the reference for file placement. Organize by purpose, not by author. Ke
 | `docs/archive/` | Superseded documentation if it is moved here later. Mark archived material as historical and preserve links to prior approvals and evidence. |
 | `static/` | Bundled browser HTML, CSS, and JavaScript. |
 | `tests/` and `examples/` | Executable checks, test fixtures, and independently runnable examples. Use isolated nonsecret data. |
-| `schema/` | Existing machine-readable schema artifacts. Validated Python application models remain in the owning module; do not create competing definitions. |
 | `Documents/` and existing Node.js files | Protocol references and legacy compatibility/deployment material. Legacy paths do not determine the Python application's layout. |
 
 Use the same module name across specifications, schemas, tests, and examples. Create directories only when they have content. Keep implementation reports and supporting evidence separate from authored requirements. The [initial implementation report](../curtain_control_implementation.md) stays at its historical path, and the creator interview stays linked from the [documentation index](README.md). Populated settings, credentials, runtime logs/state, and private captures are not source artifacts.
@@ -29,9 +28,8 @@ Keep the root entry point and package support modules as defined in the [initial
 | Python files | Placement and role |
 | --- | --- |
 | [curtain_control.py](../curtain_control.py) and [config.py](../curtain_control_app/config.py) | Keep the launcher and launch paths at the root; load configuration through the package. |
-| [serial_interface.py](../curtain_control_app/serial_interface.py) | Retained Milestone 1 transport module. |
 | [sdn_api.py](../curtain_control_app/sdn_api.py), [controller.py](../curtain_control_app/controller.py), and [sdn_sim.py](../curtain_control_app/sdn_sim.py) | Retained Milestone 2, 3, and 4 support modules, respectively; not loaded by the initial system. |
-| [curtains_schema.py](../curtain_control_app/curtains_schema.py), [schema/](../schema/), and [program_flow_graph.py](../scripts/program_flow_graph.py) | Retained schema definitions and developer tooling, separate from initial startup. |
+| [curtains_schema.py](../curtain_control_app/curtains_schema.py) and [program_flow_graph.py](../scripts/program_flow_graph.py) | Retained schema definitions and developer tooling, separate from initial startup. |
 | [tests/](../tests/) and [examples/](../examples/) | Keep existing paths. Update imports, launch checks, and public examples together if a later task changes a Python interface or path. |
 
 Keep Python behavior in the detailed requirements and owning module specifications. Keep setup in the [initial system guide](initial-system.md) and completed verification in the historical report.

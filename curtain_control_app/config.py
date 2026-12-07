@@ -118,12 +118,12 @@ def utc_timestamp(value: datetime) -> str:
 
 
 # ---------------------------------------------------------------- SDN backend
-class SerialConfig(StrictModel):
-    port: str = "/dev/ttyUSB0"
-    baudrate: int = Field(4800, gt=0)
-    bytesize: Literal[7, 8] = 8
-    parity: Literal["odd", "even", "none"] = "odd"
-    stopbits: Literal[1, 2] = 1
+class GatewayConfig(StrictModel):
+    host: str = Field(min_length=1, pattern=r"^\S+$")
+    port: int = Field(strict=True, ge=1, le=65535)
+    connect_timeout_seconds: float = Field(2.0, gt=0, allow_inf_nan=False)
+    write_timeout_seconds: float = Field(2.0, gt=0, allow_inf_nan=False)
+    close_timeout_seconds: float = Field(2.0, gt=0, allow_inf_nan=False)
 
 
 class RecordingConfig(StrictModel):
@@ -495,7 +495,7 @@ class ScheduleRule(StrictModel):
 class SystemConfig(StrictModel):
     schema_version: Literal[1]
     sdn: SdnConfig
-    serial: Optional[SerialConfig] = None
+    gateway: Optional[GatewayConfig] = None
     monitoring: MonitoringConfig = MonitoringConfig()
     control: ControlConfig = ControlConfig()
     location: LocationConfig
@@ -531,8 +531,8 @@ class SystemConfig(StrictModel):
             names = motor_names if rule.action.target_type == "motor" else group_names
             if rule.action.target not in names:
                 raise ValueError("schedule target is not configured")
-        if self.sdn.mode == "real" and self.serial is None:
-            raise ValueError("real mode requires a serial section")
+        if self.sdn.mode == "real" and self.gateway is None:
+            raise ValueError("real mode requires a gateway section")
         sim = self.sdn.simulation
         if sim is not None and self.sdn.mode == "simulated":
             device_names = [d.motor for d in sim.devices]

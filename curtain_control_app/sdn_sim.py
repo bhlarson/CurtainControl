@@ -122,7 +122,7 @@ class _ScenarioState:
 
 
 class SdnSim:
-    """Raw-byte backend with the same open/close/read/write contract as SerialInterface."""
+    """Simulate Somfy SDN devices behind the shared asynchronous byte-backend contract."""
 
     def __init__(self, config: SimulationConfig, motors: tuple[MotorConfig, ...],
                  groups: tuple[GroupConfig, ...] = (), clock: Optional[Clock] = None,
