@@ -1,6 +1,6 @@
 # Module and shared-interface specification template
 
-Use this structure for new standalone module specifications in `ModuleSpec/`. Link the result from the [program specification](../../curtain_control_spec.md#module-and-specification-index). Existing milestone definitions retain their own section structure.
+Use this structure for new standalone module specifications in `docs/`. Link the result from the [program specification](../../curtain_control_spec.md#module-and-specification-index). Existing milestone definitions retain their own section structure.
 
 Record the responsible developer if assigned, and the specification's review status. Link accepted decisions and label unresolved behavior; assignment, approval, and implementation evidence are separate.
 

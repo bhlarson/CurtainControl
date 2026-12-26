@@ -7,8 +7,7 @@ This is the reference for file placement. Organize by purpose, not by author. Ke
 | Repository root | `curtain_control.py` launcher, program specification, agent and human working documents, dependency manifests, and nonsecret configuration examples. |
 | `curtain_control_app/` | Python application support modules. The package does not load later-milestone modules on import. |
 | `scripts/` | Developer utilities, including the program-flow graph tool; not runtime entry points. |
-| `ModuleSpec/` | Standalone module specifications. Use the [module template](templates/module_template.md). Where no standalone spec exists, use the owning milestone contract. |
-| `docs/` | Detailed product requirements, architecture references, operating guides, and development conventions. Start at the [documentation index](README.md). Prefer one Markdown file per guide; use a subdirectory when a guide needs companion documents or assets. |
+| `docs/` | Detailed product requirements, standalone module specifications, architecture references, operating guides, and development conventions. Start at the [documentation index](README.md). Use the [module template](templates/module_template.md) for standalone specifications and the owning milestone contract where no standalone spec exists. Prefer one Markdown file per guide; use a subdirectory when a guide needs companion documents or assets. |
 | `docs/contracts/` | Shared interface index and standalone cross-module contracts when an owning specification is not the right home. |
 | `docs/templates/` | Reusable documentation templates, not product requirements. |
 | `docs/work/` | Standalone work definitions only when not kept in the owning specification. Create this directory only when needed and link definitions from the [milestones index](milestones.md). |

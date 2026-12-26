@@ -5,7 +5,7 @@ Start with the [program specification](../curtain_control_spec.md) for scope, mo
 ## Product and operations
 
 - [Run and verify the initial system](initial-system.md): implemented behavior, local setup, and configuration API.
-- [Module specifications](../curtain_control_spec.md#module-and-specification-index): the standalone [ser2net gateway contract](../ModuleSpec/Ser2netSpec.md) and milestone contracts, including the retained SdnSim simulation.
+- [Module specifications](../curtain_control_spec.md#module-and-specification-index): the standalone [ser2net gateway specification](Ser2netSpec.md), [SdnApi service specification](SdnApiSpec.md), and milestone contracts, including the retained SdnSim simulation.
 - [Shared contracts](contracts/README.md), [architecture](curtain-control-requirements.md#application-integration), and [data models](curtain-control-requirements.md#pydantic-data-models).
 - [Credentials and secrets](secrets.md), [deployment requirements](curtain-control-requirements.md#program-environment), and [open issues](curtain-control-requirements.md#open-issues).
 

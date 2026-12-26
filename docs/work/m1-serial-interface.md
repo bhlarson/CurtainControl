@@ -1,6 +1,6 @@
 # M1-serial-interface - Define, implement, and verify SerialInterface
 
-**Superseded:** The [ser2net gateway specification](../../ModuleSpec/Ser2netSpec.md) replaces the local-driver design for Milestone 1. The scope and results below describe the original task; they do not establish gateway acceptance.
+**Superseded:** The [ser2net gateway specification](../Ser2netSpec.md) replaces the local-driver design for Milestone 1. The scope and results below describe the original task; they do not establish gateway acceptance.
 
 - **Assignee:** Brad Larson.
 - **Parent milestone:** [Milestone 1: Serial/RS485 interface and web diagnostics](../curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client).
@@ -10,4 +10,4 @@
   - SI01–SI04 and the EX01 fake-driver variants pass through the public transport API. Verify exact byte preservation, serialized writes, typed errors, and bounded cleanup. Routine tests never open a real port.
   - Deliver executable SI06 and real EX01 with a placeholder rig profile and read-only run instructions. On a separately authorized rig, use the production driver without FastAPI or `SdnApi`; record effective settings, genuine returned bytes, and cleanup. The rig harness owns approved fixture selection and pacing. If no approved rig is available, record hardware checks as **not run** and leave hardware acceptance pending.
 - **State:** In review. SI01–SI04, the EX01 fake-driver variants, the rig-profile loader, and the new EX01-DIAG example program (`examples/serial_interface.py`, fake and loopback modes, including direct-file-path invocation) pass through the production transport (32 dedicated tests); the full non-hardware suite passes (63 tests). SI06 and the real EX01 variant are implemented and opt-in but **not run**: no approved rig was available. Hardware acceptance remains pending a configured rig; human review and acceptance of this task are separately pending.
-- **References:** The original SerialInterface specification is in Git at `af38f5a:ModuleSpec/SerialInterfaceSpec.md`. For current scope see the [gateway specification](../../ModuleSpec/Ser2netSpec.md). Original task-definition baseline: Git `c01118e` plus existing worktree changes.
+- **References:** The original SerialInterface specification is in Git at `af38f5a:ModuleSpec/SerialInterfaceSpec.md`. For current scope see the [gateway specification](../Ser2netSpec.md). Original task-definition baseline: Git `c01118e` plus existing worktree changes.

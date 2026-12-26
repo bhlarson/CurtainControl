@@ -1,10 +1,10 @@
 # ser2net gateway and TCP byte backend
 
-**Status:** Target for [Milestone 1](../docs/curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client); not implemented or verified by this specification change.
+**Status:** Target for [Milestone 1](curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client); not implemented or verified by this specification change.
 
 ## Description
 
-`ser2net` replaces direct Python ownership of the physical serial device. Run it next to the USB-to-RS485 adapter, which it opens and configures. CurtainControl connects through a small asynchronous TCP byte backend. `SdnApi` owns SDN framing, request pacing, and reply matching. `SdnSim` remains a separate, stateful Somfy curtain backend; it needs neither a gateway nor an OS serial port.
+`ser2net` replaces direct Python ownership of the physical serial device. Run it next to the USB-to-RS485 adapter, which it opens and configures. Milestone 1 diagnostics exercise the asynchronous TCP byte backend directly. In the [MQTT target architecture](curtain-control-requirements.md#target-architecture), [SdnApi](SdnApiSpec.md) is the sole authorized gateway client through that backend; CurtainController and other clients use MQTT. `ser2net` does not handle MQTT, SDN frames, or device state. `SdnSim` replaces the TCP backend in simulation and needs neither a gateway nor an OS serial port.
 
 ## Interface
 

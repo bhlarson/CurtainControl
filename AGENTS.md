@@ -1,10 +1,14 @@
 # Agent working instructions
 
 ## Before starting
-
-1. Read the [program specification](curtain_control_spec.md), then the relevant [detailed requirements](docs/curtain-control-requirements.md), [module specifications](curtain_control_spec.md#module-and-specification-index), and [shared contracts](docs/contracts/README.md).
-2. Resolve the supported developer and work item through [HUMANS.md](HUMANS.md). Confirm the request, permitted scope, acceptance checks, and any required approvals using the [development rules](docs/development.md). Do not infer authorization from the roadmap or an active-work pointer.
-3. Check the worktree and relevant implementation, tests, and prior evidence. Keep unrelated edits intact. Treat historical reports, legacy JavaScript, and retained Python modules as context, not proof of current acceptance.
+1. The overall program specification is defined in the following files:
+    - [program specification](curtain_control_spec.md): top-level index and document links to specific spec documents
+    - [detailed requirements](docs/curtain-control-requirements.md): program architecture, module definitions, detailed project milestones, SDN protocal reference
+    - [module specifications](curtain_control_spec.md#module-and-specification-index), 
+    - [shared contracts](docs/contracts/README.md).
+2. Select and incorprate the relevant program specification based on the task being performed.
+3. Resolve the supported developer and work item through [HUMANS.md](HUMANS.md). Confirm the request, permitted scope, acceptance checks, and any required approvals using the [development rules](docs/development.md). Do not infer authorization from the roadmap or an active-work pointer.
+4. Check the worktree and relevant implementation, tests, and prior evidence. Keep unrelated edits intact. Treat historical reports, legacy JavaScript, and retained Python modules as context, not proof of current acceptance.
 
 ## Code-generation methods
 

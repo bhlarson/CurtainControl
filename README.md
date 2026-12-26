@@ -42,7 +42,7 @@ The Pi owns the USB-to-RS485 adapter; CurtainControl's planned real-mode backend
    ss -ltn 'sport = :2000'
    ```
 
-   Confirm that the listener is on `127.0.0.1:2000`, not a wildcard address. A listening socket does not prove the adapter can open or that a Somfy node responds. Do not send arbitrary test bytes to an installed bus. The approved read-only exchange and on-wire checks are separate [SI06 acceptance requirements](ModuleSpec/Ser2netSpec.md#use).
+   Confirm that the listener is on `127.0.0.1:2000`, not a wildcard address. A listening socket does not prove the adapter can open or that a Somfy node responds. Do not send arbitrary test bytes to an installed bus. The approved read-only exchange and on-wire checks are separate [SI06 acceptance requirements](docs/Ser2netSpec.md#use).
 
 4. For authorized remote development, use SSH local forwarding rather than exposing the raw TCP listener. Run this on the client, replacing the destination with the Pi's SSH login:
 
@@ -50,7 +50,7 @@ The Pi owns the USB-to-RS485 adapter; CurtainControl's planned real-mode backend
    ssh -N -L 127.0.0.1:2000:127.0.0.1:2000 pi-user@pi-host
    ```
 
-   Once the real-mode client is implemented, set `gateway.host` to `127.0.0.1` and `gateway.port` to `2000` in its full configuration, whether colocated or using this tunnel. Use the [gateway configuration contract](ModuleSpec/Ser2netSpec.md#interface) for deadlines. Do not add these settings to the initial-system YAML profile.
+   Once the real-mode client is implemented, set `gateway.host` to `127.0.0.1` and `gateway.port` to `2000` in its full configuration, whether colocated or using this tunnel. Use the [gateway configuration contract](docs/Ser2netSpec.md#interface) for deadlines. Do not add these settings to the initial-system YAML profile.
 
 The instructions below describe the retained legacy Node.js system.
 

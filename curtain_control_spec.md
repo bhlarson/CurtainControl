@@ -10,7 +10,7 @@ The initial system is implemented. The seven numbered milestones are not yet acc
 
 ## Specification authority
 
-This document defines product scope, system-wide requirements, and cross-module acceptance. The [detailed requirements](docs/curtain-control-requirements.md) define milestone behavior, stable requirement IDs, and acceptance cases. Use the module specifications for public behavior, usage, and design, the [shared-contract register](docs/contracts/README.md) to find producer and consumer obligations, and the [data models](docs/curtain-control-requirements.md#pydantic-data-models) for shared data definitions.
+This document defines product scope, system-wide requirements, and cross-module acceptance. The [detailed requirements](docs/curtain-control-requirements.md) define the [target architecture](docs/curtain-control-requirements.md#target-architecture), milestone behavior, stable requirement IDs, and acceptance cases. Use the module specifications for public behavior, usage, and design, the [shared-contract register](docs/contracts/README.md) to find producer and consumer obligations, and the [data models](docs/curtain-control-requirements.md#pydantic-data-models) for shared data definitions.
 
 Give each requirement one authoritative home and link to it elsewhere. Use the [development rules and task template](docs/development.md#task-definition-template) to define and review work. Follow the [file structure](docs/file_structure.md) and [agent instructions](AGENTS.md). See [HUMANS.md](HUMANS.md) for assignments and defaults and the [documentation index](docs/README.md) for other references.
 
@@ -29,13 +29,7 @@ The [creator interview](docs/curtain-control-requirements.md#creator-interview),
 | Simulator | The stateful SdnSim backend, which exercises the normal protocol and control path without a serial port. |
 | Production hardware path | The TCP byte backend, `ser2net` gateway, and configured RS-485 adapter and rig. Its evidence cannot come from a mock or simulator. |
 
-1. Start the web service with local YAML settings. Validate and initialize only the enabled components before serving requests.
-2. Accept browser or API commands. Scheduler occurrences and weather observations enter through their own interfaces. CurtainController decides what action, if any, to take.
-3. Send accepted commands through SdnApi and exactly one byte backend. Real mode uses a raw TCP connection to `ser2net`, which owns the RS-485 adapter. From Milestone 4, SdnSim simulates Somfy SDN curtains without opening a serial port or contacting a gateway.
-4. Publish actual state from observed feedback, separately from the target. Serve cached snapshots over HTTP and live updates over WebSocket with HTTP polling fallback.
-5. Retain earlier diagnostic views and add reporting as the milestones progress. Diagnostics do not bypass control policy.
-
-See the [use cases](docs/curtain-control-requirements.md#use-cases) for the complete scenario list.
+See [application integration](docs/curtain-control-requirements.md#application-integration) for the system workflow and the [use cases](docs/curtain-control-requirements.md#use-cases) for the complete scenario list.
 
 ## System-wide requirements
 
@@ -53,8 +47,9 @@ Use the [module template](docs/templates/module_template.md) for Description, In
 | Module or boundary | Purpose | Specification |
 | --- | --- | --- |
 | CurtainControl application and browser client | Load settings, host the API and client, and present control and diagnostic results. | [Initial system](docs/curtain-control-requirements.md#initial-system-definition), [application integration](docs/curtain-control-requirements.md#application-integration) |
-| ser2net gateway and TCP byte backend | Bridge raw bytes to one RS-485 adapter; keep OS serial ownership outside CurtainControl. | [Gateway specification](ModuleSpec/Ser2netSpec.md) |
-| SdnApi | Encode commands, parse replies, and coordinate SDN communication. | [Milestone 2 protocol contract](docs/curtain-control-requirements.md#milestone-2-sdnapi) |
+| ser2net gateway and TCP byte backend | Bridge raw bytes to one RS-485 adapter; keep OS serial ownership outside CurtainControl. | [Gateway specification](docs/Ser2netSpec.md) |
+| MQTT broker | Route commands, results, and feedback between authorized clients and device services in the target design. | [MQTT device integration contract](docs/contracts/README.md#mqtt-device-integration-target) |
+| SdnApi | Encode commands, parse replies, coordinate SDN communication, and bridge SDN to MQTT in the target design. | [SdnApi service specification](docs/SdnApiSpec.md), [Milestone 2 protocol contract](docs/curtain-control-requirements.md#milestone-2-sdnapi) |
 | CurtainController | Own control policy, targets, observed state, and operation verification. | [Milestone 3 control contract](docs/curtain-control-requirements.md#milestone-3-controller) |
 | SdnSim | Simulate the bus and motor behavior at the byte boundary. | [Milestone 4 simulator contract](docs/curtain-control-requirements.md#milestone-4-sdnsim--web-client) |
 | Scheduler and Automation | Calculate timed and celestial occurrences and deliver them to Controller. | [Milestone 5 scheduling contract](docs/curtain-control-requirements.md#milestone-5-scheduler--automation--web-client) |

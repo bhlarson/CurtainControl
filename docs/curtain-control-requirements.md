@@ -14,6 +14,7 @@ This is the detailed companion to the [program specification](../curtain_control
 - [Program Generation Process](#program-generation-process)
 - [Program](#program)
   - [Program Description](#program-description)
+  - [Target Architecture](#target-architecture)
   - [Development Milestones](#development-milestones)
   - [Initial System Definition](#initial-system-definition)
     - [Description](#description)
@@ -177,7 +178,7 @@ For implementation, validate the independently usable sub-module and its executa
 
 ### Program Description
 
-The program is a long-running FastAPI process communicating with Somfy curtain motors through one Serial/RS485 backend or, from Milestone 4, SdnSim. curtain_control.py validates the configuration required by the selected development stage and constructs only active components. Real mode opens the configured adapter; simulated mode opens no operating-system serial port. Early milestones run without later policy, scheduler, weather, or reporting components.
+The CurtainControl application is a long-running FastAPI process. curtain_control.py validates the selected stage's configuration and constructs only active application components.
 
 Quality attributes are reliability, maintainability, consistent performance, simple configuration, low maintenance, observable failures, and testability with and without hardware.
 
@@ -185,14 +186,23 @@ CurtainControl web server is the overall application: it owns application startu
 
 WeatherSensor queries weather providers and publishes timestamped updates and health. CurtainController queries its HTTP observation interface through an injected client, validates freshness, and determines whether configured rules should change a target. WeatherSensor never decides a curtain action. Scheduler computes timed/celestial occurrences; Controller evaluates conditions and policy. The browser uses HTTP commands/snapshots and on-demand WebSocket updates with polling fallback; no browser session owns curtain state.
 
+### Target Architecture
+
+The target follows *Home Automation System Design v2* (December 24, 2026). RabbitMQ with its MQTT plugin gives CurtainController, MQTT-capable Shelly devices, and other authorized home automation services a common integration point on the private home network. CurtainController exchanges device commands and feedback with SdnApi through the broker, not through direct calls or a gateway connection. Browser and mobile clients use FastAPI; the broker, SdnApi, and `ser2net` stay private.
+
+One active SdnApi instance controls each SDN bus. It selects one byte backend: raw TCP to `ser2net` on the Raspberry Pi in real mode, or SdnSim in simulated mode. Only `ser2net` opens the physical RS-485 adapter. Simulation keeps the same MQTT client path without contacting the gateway or opening a serial port. See the [MQTT device integration contract](contracts/README.md#mqtt-device-integration-target) for message handling, recovery, security, and rollout checks.
+
 ```mermaid
 flowchart TD
-    Inputs[WebClient] <-->|HTTP/websocket API| Server[CurtainControl web server]
+  Inputs[Browser or mobile client] <-->|HTTP API / WebSocket| Server[CurtainControl FastAPI web server]
     Server <-->|ControlIntent / decision / snapshot| Controller[CurtainController]
-    Controller <-->|commands / feedback| API[SdnApi]
+    Controller <-->|MQTT commands / feedback| Broker[RabbitMQ with MQTT plugin]
+    Broker <-->|MQTT commands / feedback| API[SdnApi service]
+    Automation[Other home automation services] <-->|MQTT| Broker
+    Shelly[MQTT-capable Shelly devices] <-->|MQTT| Broker
     API <-->|raw bytes| TCP[TCP byte backend]
-    TCP <-->|raw TCP| Serial[ser2net]
-    Serial <-->|RS-485| Motors[Somfy motors]
+    TCP <-->|raw TCP on private LAN| Serial[Raspberry Pi / ser2net]
+    Serial <-->|RS-485 / Somfy SDN| Motors[Somfy motors]
     Simulator[SdnSim] <-->|raw byte stream| API
     Controller <--> Runtime[Target and Actual State Memory]
     Controller <--> State[Atomic durable control state]
@@ -204,6 +214,8 @@ flowchart TD
 <a id="development-phases"></a>
 
 ### Development Milestones
+
+The system diagrams show the MQTT target. The seven milestone definitions below retain their existing composition, examples, requirement IDs, and acceptance checks, including direct protocol calls where specified. Broker integration is not a prerequisite for these checks; its [target contract and verification](contracts/README.md#mqtt-device-integration-target) need an approved rollout before implementation or acceptance.
 
 Apply the shared Overall System Definition before implementing these seven milestones in order. The shared foundation is not a separate numbered milestone. Every milestone uses **Description**, **Behavior**, **Interface**, **Validation**, and **Design**. Public-interface examples are executable and linked to automated tests against production components. CurtainControl web server and its browser interface begin in Milestone 1 and grow throughout the milestones; each underlying module remains usable without a browser.
 
@@ -318,7 +330,7 @@ The complete later-module layout is in [Program Structure](#program-structure). 
 Use the existing declared Python/FastAPI/Pydantic/PyYAML dependencies and plain browser assets. Add serial, scheduling, provider, and reporting dependencies as their milestones require them; do not introduce a browser-authentication dependency. Provider secrets remain in restricted creds.yaml as described in [Program Environment](#program-environment). Keep dependency and file-layout details single-sourced in those later sections rather than repeating another framework here.
 
 ### Module Definition
-Use the [module specification template](templates/module_template.md) for new standalone module specifications under `ModuleSpec/`. The milestone definitions in this document retain Description, Behavior, Interface, Validation, and Design in that order.
+Use the [module specification template](templates/module_template.md) for new standalone module specifications under `docs/`. The milestone definitions in this document retain Description, Behavior, Interface, Validation, and Design in that order.
 
 1. Link the module specification from the [program specification's module index](../curtain_control_spec.md#module-and-specification-index) and from the implementation module's documentation.
 2. Provide the minimum information needed to construct and use the module independently, without requiring later-milestone components.
@@ -342,7 +354,7 @@ See the [module and specification index](../curtain_control_spec.md#module-and-s
 
 #### Description
 
-`ser2net` owns the RS-485 adapter. CurtainControl uses an asynchronous TCP byte backend independent of SDN commands, motor inventory, application policy, and web components. The [gateway specification](../ModuleSpec/Ser2netSpec.md) defines its public interface, configuration ownership, and SI01–SI06 verification. It supersedes the direct Python serial transport for real-mode implementation and acceptance.
+`ser2net` owns the RS-485 adapter. CurtainControl uses an asynchronous TCP byte backend independent of SDN commands, motor inventory, application policy, and web components. The [gateway specification](Ser2netSpec.md) defines its public interface, configuration ownership, and SI01–SI06 verification. It supersedes the direct Python serial transport for real-mode implementation and acceptance.
 
 CurtainControl web server is the overall application and web interface, started by curtain_control.py. It owns HTTP hosting, web asset delivery and navigation, configuration loading/persistence, application lifecycle/readiness, diagnostics, reporting access, and handling browser/REST requests and presenting Scheduler configuration/results. CurtainController supplies its system integration and control functionality. The web server constructs or receives the controller, starts/stops it through its lifecycle interface, and presents its results. Application/server code may live in curtain_control.py and purpose-specific helpers, including curtain_control.py when useful. Controller remains the single owner of operational targets, observations, policy, and control-state persistence.
 
@@ -350,7 +362,7 @@ The web server and diagnostic client are introduced here and extended in every l
 
 #### Behavior
 
-**USB-to-RS485 serial connection.** The gateway host runs `ser2net` with one configured isolated half-duplex adapter. Follow the adapter and installation wiring documentation. `ser2net` opens the adapter at 4800 baud, 8 data bits, odd parity, and one stop bit by default and owns direction handling. CurtainControl opens only the configured TCP connection. See the [gateway interface](../ModuleSpec/Ser2netSpec.md#interface) for the ownership and diagnostics boundary.
+**USB-to-RS485 serial connection.** The gateway host runs `ser2net` with one configured isolated half-duplex adapter. Follow the adapter and installation wiring documentation. `ser2net` opens the adapter at 4800 baud, 8 data bits, odd parity, and one stop bit by default and owns direction handling. CurtainControl opens only the configured TCP connection. See the [gateway interface](Ser2netSpec.md#interface) for the ownership and diagnostics boundary.
 
 The program shall wait until the bus is idle before writing. Use the more conservative device-specific interval of at least 100 ms between master messages unless verified hardware testing establishes a shorter safe value; this also exceeds the general SDN master-request delay. A complete frame must be supplied to the serial driver in one ordered write so the inter-character gap remains below 1 ms. The adapter must release the half-duplex bus after transmission so a motor can reply. Reads may return partial or multiple messages and therefore feed the incremental parser rather than assuming one read equals one frame.
 
@@ -374,7 +386,7 @@ For each active component the browser obtains its cached HTTP snapshot, subscrib
 
 The same open/read/write/close contract shall be implementable by a byte fake and SdnSim. A driver write is transmission evidence only, never movement confirmation. SDN bus-idle and query coordination belong to SdnApi.
 
-**Required executable example (EX01):** exercise the production TCP backend through `ser2net` on an approved read-only rig per the [gateway specification](../ModuleSpec/Ser2netSpec.md#use). Run the isolated TCP variant separately; it cannot satisfy SI06.
+**Required executable example (EX01):** exercise the production TCP backend through `ser2net` on an approved read-only rig per the [gateway specification](Ser2netSpec.md#use). Run the isolated TCP variant separately; it cannot satisfy SI06.
 
 **Web-client integration:** expose a diagnostic page showing the configured gateway endpoint, connection state, independently verified gateway settings or unknown, exact hex TX/RX chunks, timestamps, and safe I/O failures. Use one owner for the TCP connection. On the real rig, diagnostic writes are limited to approved non-moving fixtures; valid hex alone is not authorization. The browser shall not infer motor movement or parse SDN messages in this milestone. Invalid input sends zero bytes. Closing/cancellation releases pending work. From Milestone 2 display byte data from SdnApi-owned hooks; from Milestone 3 movement uses Controller policy. Reject independent writes or connection changes while another owner is active.
 
@@ -1205,7 +1217,7 @@ Use Python logging for diagnostics and an injected reporting sink for structured
 
 CurtainControl web server is the overall application and web interface; curtain_control.py launches it with the selected milestone/configuration. It manages application configuration, hosting, static views, request handling, readiness, and reporting access. CurtainController provides system integration and control and coordinates the active control components. It owns operational targets/actual state, rules/policy, persistence, and convergence. Calendar/data-source helpers are injected into Controller. The web interface presents Controller-owned state without creating another operational state store.
 
-External request path: browser/REST -> CurtainControl web server -> CurtainController -> SdnApi -> exactly one byte backend. Internal Scheduler occurrences enter Controller through an injected callback rather than requiring HTTP round trips. Controller receives WeatherSensor updates over an injected HTTP client and alone determines curtain actions. Local-button adoption/reconciliation occurs inside Controller. Milestone 7 log/report sinks receive records and never command devices. Deferred fidelity/learning is not constructed.
+Target request path: browser/REST -> CurtainControl web server -> CurtainController -> MQTT broker -> SdnApi -> exactly one byte backend. Internal Scheduler occurrences enter Controller through an injected callback rather than requiring HTTP round trips. External automation that requests curtain movement enters the same Controller policy path, not the device execution boundary. Controller receives WeatherSensor updates over an injected HTTP client and alone determines curtain actions. Local-button adoption/reconciliation occurs inside Controller. Milestone 7 log/report sinks receive records and never command devices. Deferred fidelity/learning is not constructed.
 
 #### Structure Analysis and Simplification
 
@@ -1214,7 +1226,8 @@ Use small support classes with one state/policy owner. CurtainController keeps t
 | Component | Ownership |
 |---|---|
 | TCP byte backend and ser2net | The Python backend owns its TCP session; ser2net owns the OS serial device. |
-| SdnApi | Protocol encoding, one receive loop, bounded parser/query state, and backend-boundary recorder hooks. |
+| RabbitMQ with MQTT plugin | Target message routing for authorized clients and device services; not the authoritative store for curtain state. |
+| SdnApi | Protocol encoding, one receive loop, bounded parser/query state, and backend-boundary recorder hooks. In the target, the service also handles MQTT requests and publishes results and observations. |
 | CurtainController | System integration and control: coordinate SDN/scheduler/weather/repository, desired/actual state, operations, policy/protection, environmental decisions, and bounded convergence. |
 | CurtainControl web server | Overall application lifecycle/configuration, HTTP hosting, browser views/assets, diagnostics, reporting access, request handling, and safe presentation of Controller results. |
 | Scheduler | Time/celestial occurrence calculation/delivery. Controller evaluates conditions and applies policy. |
@@ -1255,7 +1268,8 @@ flowchart LR
     Scheduler[Scheduler] -->|internal occurrence callback| Controller
     Controller <--> Memory[Target / Actual / Policy Memory]
     Controller <--> State[Atomic control-state repository]
-    Controller <-->|commands / typed feedback| SDN[SdnApi]
+    Controller <-->|MQTT requests / results / observations| Broker[RabbitMQ with MQTT plugin]
+    Broker <-->|MQTT requests / results / observations| SDN[SdnApi service]
     SDN <-->|real bytes| TCP[TCP byte backend]
     TCP <-->|raw TCP| Serial[ser2net]
     SDN <-->|simulated bytes| Sim[SdnSim]
@@ -1270,9 +1284,11 @@ flowchart LR
     Config -.-> Controller
 ```
 
-Arrows denote allowed calls/data flow, not a mandatory separate process per component. A local WeatherSensor HTTP adapter may share curtain_control.py hosting; the Controller depends on its published observation contract and an injected client. CurtainControl owns application hosting/settings; Controller coordinates control-component lifecycle.
+Arrows show the target data flow, not a mandatory separate host per component. A local WeatherSensor HTTP adapter may share curtain_control.py hosting; Controller depends on its published observation contract and an injected client. CurtainControl owns application hosting/settings; SdnApi owns its selected backend and its broker session.
 
 #### Inter-module Communication Contract
+
+The table retains the direct SdnApi method contracts used by the numbered milestones. In the target, the [MQTT device integration contract](contracts/README.md#mqtt-device-integration-target) replaces those cross-service calls with requests, results, and observations; it does not replace the byte-backend contract or Controller policy.
 
 | Producer | Contract | Consumer / ownership |
 |---|---|---|
@@ -1297,9 +1313,11 @@ CurtainControl loads config.yaml, required provider credentials, and logging, th
 
 On normal shutdown stop admitting new work and call the active modules' ordinary close/stop methods. Controller stops its control tasks and attached integrations; the application closes the web host/log output. No separate ownership/borrowed-resource registry, leases, reference counting, or partial-start recovery manager is required. All devices are on the isolated network. Runtime device/provider failures and control recovery remain defined in the responsible sub-module.
 
+In broker-enabled deployments, CurtainControl manages its side of the MQTT connection and SdnApi manages its own connection, bus tasks, and byte backend. Neither starts or stops the shared broker or `ser2net` as an application child. Broker or bridge unavailability must be reported separately from device feedback. Reconnection follows the [MQTT recovery contract](contracts/README.md#mqtt-device-integration-target).
+
 #### Dependency-injected application services
 
-CurtainControl owns overall application/web-server lifecycle and supplies validated configuration/dependency factories to CurtainController. Controller coordinates lifecycle and integration of attached control components: SdnApi/backend, scheduler/calendar, weather client/local sensor tasks, state repository, and control reporting hooks. Scheduler receives calendar functions and an occurrence-delivery adapter; WeatherSensor receives provider settings/client/clock and exposes WeatherSnapshot. The application owns HTTP hosting, web assets, and application reporting destinations. Use the active modules’ normal start/close functions; do not add resource-ownership tracking. Log/report sinks remain optional until Milestone 7.
+CurtainControl owns overall application/web-server lifecycle and supplies validated configuration/dependency factories to CurtainController. Controller coordinates its device client (direct SdnApi/backend for the existing milestone composition, MQTT client for the target), scheduler/calendar, weather client/local sensor tasks, state repository, and control reporting hooks. Scheduler receives calendar functions and an occurrence-delivery adapter; WeatherSensor receives provider settings/client/clock and exposes WeatherSnapshot. The application owns HTTP hosting, web assets, and application reporting destinations. Use the active modules’ normal start/close functions; do not add resource-ownership tracking. Log/report sinks remain optional until Milestone 7.
 
 Early unit/fault tests inject a fake driver/transport without importing future modules; Milestone 1–3 acceptance separately runs the production real driver on the configured rig. Later tests replace the backend with SdnSim while keeping the same decoder/controller/policy path. Unit tests can inject WeatherSnapshot fixtures; HTTP integration tests use a mocked sensor transport and recorded provider responses. No mode may substitute target state for feedback or fabricate a weather-driven success.
 
@@ -1311,26 +1329,33 @@ Validate required settings/destinations only for active components. A Milestone 
 
 #### Command, Feedback, and Live-State Communication
 
+In the target path below, broker delivery and SdnApi results are distinct from verified movement. The milestone-specific direct-call examples remain valid evidence for their stated scope.
+
 ```mermaid
 sequenceDiagram
-    participant Client as Browser or Scheduler
+  participant Client as Browser or REST client
     participant WebServer as CurtainControl web server
     participant Controller as CurtainController
     participant Store as Atomic state
-    participant SDN as SdnApi
+  participant Broker as RabbitMQ MQTT
+  participant SDN as SdnApi service
     Client->>WebServer: POST action with source and idempotency
     WebServer->>Controller: submit(ControlIntent)
     Controller->>Controller: validate, deduplicate, arbitrate, expand
     Controller->>Store: persist accepted target revision
     Store-->>Controller: committed
-    Controller->>SDN: send(MovementRequest)
+    Controller->>Broker: publish movement request with ID and expiry
+    Broker->>SDN: deliver movement request
+    SDN-->>Broker: publish correlated transmission result or error
+    Broker-->>Controller: deliver result
     Controller-->>WebServer: ControlDecision + operation ID
     WebServer-->>Client: HTTP accepted
     Client->>WebServer: subscribe WS /events (optional on demand)
     WebServer-->>Client: atomic initial snapshot + session/sequence
     loop Until verified or deadline
-        Controller->>SDN: bounded position/status queries
-        SDN-->>Controller: validated MotorFeedback
+        SDN->>SDN: poll under bus budget and decode feedback
+        SDN-->>Broker: publish observed motor state and health
+        Broker-->>Controller: deliver observations
         Controller->>Controller: update actual / operation / convergence
         WebServer-->>Client: bounded WebSocket state/operation update
         Client->>WebServer: GET snapshot / operation for recovery or fallback

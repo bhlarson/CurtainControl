@@ -1,6 +1,6 @@
 # M1-serial-diagnostics - Integrate and verify web diagnostics
 
-**Scope pending revision:** This planned task was defined against the former local transport. Before starting it, update its dependency and verification plan to the [ser2net gateway contract](../../ModuleSpec/Ser2netSpec.md). The original plan below is not authorization to integrate the superseded driver.
+**Scope pending revision:** This planned task was defined against the former local transport. Before starting it, update its dependency and verification plan to the [ser2net gateway contract](../Ser2netSpec.md). The original plan below is not authorization to integrate the superseded driver.
 
 - **Assignee:** Brad Larson.
 - **Parent milestone:** [Milestone 1: Serial/RS485 interface and web diagnostics](../curtain-control-requirements.md#milestone-1-serialrs485-interface--web-server--web-client).
