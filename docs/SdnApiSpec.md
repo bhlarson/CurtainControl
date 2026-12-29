@@ -1,10 +1,8 @@
 # SdnApi service
 
-**Status:** Target private device interface; the [Milestone 2 protocol specification](curtain-control-requirements.md#milestone-2-sdnapi) still governs protocol behavior and existing acceptance.
-
 ## Description
 
-SdnApi executes Somfy SDN requests behind CurtainController. It owns protocol validation, framing, reply matching, and shared bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy.
+SdnApi service is implemented as the python class CSdnApi in sdn_api.py.  It executes Somfy SDN requests and returns formatted responses. It owns protocol validation, framing, reply matching, and shared bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy.
 
 ## Interface
 

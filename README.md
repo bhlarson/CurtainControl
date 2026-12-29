@@ -6,7 +6,7 @@ Start with the [program specification](curtain_control_spec.md) and [documentati
 
 ## Set up ser2net on Raspberry Pi
 
-The Pi owns the USB-to-RS485 adapter; CurtainControl's planned real-mode backend connects over raw TCP. The initial FastAPI system does not connect to the gateway yet. For a safe default, keep the raw listener on loopback, including when the development client runs on another machine.
+The Pi owns the USB-to-RS485 adapter; CurtainControl's planned real-mode backend connects over raw TCP. The initial FastAPI system does not connect to the gateway yet. This procedure uses direct TCP from an authorized computer on a restricted LAN; it does not require an SSH tunnel.
 
 1. Connect the USB-to-RS485 adapter. This setup uses a [Gearmo US-422i](https://www.gearmo.com/shop/usb-to-rs485-rs422-isolated-industrial-serial-adapter/). Confirm the adapter is `/dev/ttyUSB0` before using that path below.
 2. For the optional direct serial check, install picocom on the Pi:
@@ -31,82 +31,101 @@ The Pi owns the USB-to-RS485 adapter; CurtainControl's planned real-mode backend
 
    Press **Ctrl+A**, then **Ctrl+S**, and enter the printed path to send the file once. Do not paste hex into the serial terminal: that sends text instead of the 11 binary bytes. The expected reply is a binary `POST_MOTOR_POSITION` frame (first wire byte `F2`); terminal output alone does not validate the reply. Press **Ctrl+A**, then **Ctrl+X** to exit and release the adapter, then run `rm -- "$query"` in the same shell. This check bypasses ser2net and cannot satisfy [SI06 gateway acceptance](docs/Ser2netSpec.md#use).
 
-5. On Raspberry Pi OS, install `ser2net`, identify the adapter by a stable device path, and check which configuration file the packaged service uses:
+5. **Identify the serial device and TCP port.** On Raspberry Pi OS, install `ser2net` and inspect the service, its config file, and the current listeners:
 
    ```bash
    sudo apt update
    sudo apt install ser2net
-   ls -l /dev/serial/by-id/
-   systemctl cat ser2net
+   ip -4 addr show
+   ls -l /dev/ttyUSB0 /dev/serial/by-id/ /dev/serial/by-path/
+   systemctl cat ser2net.service
+   sudo ss -ltnp | grep ser2net
    ```
 
-   If the service sets `CONFFILE` through an environment file, check that file as well. A common path is `/etc/ser2net/ser2net.yaml`. Back up the configuration before editing. Do not share the adapter with the legacy Node.js service or another serial client. Use an isolated two-wire RS-485 adapter that supports automatic direction control, or verify the vendor-specific direction setup separately.
+   Check the service's `ExecStart` for `-c` and any environment file that sets `CONFFILE`. A common 4.x path is `/etc/ser2net/ser2net.yaml`. In that file, match the `connector:` for `/dev/ttyUSB0` (or its `by-id` or `by-path` link) to the `accepter:` in the **same connection block**. `ss` shows the active TCP listeners, but it cannot tell you which one maps to the adapter. Use the existing raw TCP mapping if present; otherwise choose a free TCP port, such as `2000`. Check all listeners with `sudo ss -ltnp` before assigning a new port. Do not add a duplicate port or a second mapping for the same adapter.
 
-6. In the active configuration, add a connection using the following `ser2net` 4.x syntax and replace the device placeholder. Remove or disable any sample listeners you do not intend to expose. See the [`ser2net.yaml` manual](https://manpages.debian.org/bookworm/ser2net/ser2net.yaml.5.en.html) for packaged-version details.
+6. **Configure direct LAN access.** Back up the active YAML file, then edit the existing SDN connection or add the following `ser2net` 4.x block. Substitute the Pi's LAN IP from `ip -4 addr show` and the port selected in step 5, if they differ from `192.168.1.89` and `2000`. Use a DHCP reservation or a static LAN address so the bind address stays valid after reboot. Remove or disable unused sample connections. See the [`ser2net.yaml` manual](https://manpages.debian.org/bookworm/ser2net/ser2net.yaml.5.en.html) for packaged-version details. Do not paste YAML into an older `ser2net.conf` file.
 
    ```yaml
-   connection: &curtain_sdn
-     accepter: tcp,127.0.0.1,2000
-     connector: serialdev,/dev/serial/by-id/REPLACE_WITH_ADAPTER_ID,4800o81,local
-     options:
-       max-connections: 1
-       kickolduser: false
+    connection: &curtain_sdn {
+       accepter: 'tcp,192.168.1.89,2000',
+       connector: 'serialdev,/dev/ttyUSB0,4800o81,local',
+       options: {max-connections: 1, kickolduser: false}
+    }
    ```
 
-   This selects 4800 baud, odd parity, 8 data bits, and one stop bit. Leave flow control disabled and omit Telnet/RFC 2217, banners, and open/close strings so the stream carries only application bytes. If there is no `by-id` link, use a verified stable `by-path` link or an administrator-managed alias rather than guessing the port.
+   Raw TCP has no authentication or encryption. **Before starting or restarting ser2net**, restrict the selected port in the Pi's firewall to the IP addresses of authorized client computers. The single-client limit prevents concurrent sessions; it does not authorize clients. Do not bind to all interfaces or forward this port through your router. Do not enable direct LAN access if you cannot restrict the port.
 
-7. Start and verify the service on the Pi:
+   For reliable boot configuration, prefer the exact `/dev/serial/by-id/...` link that resolves to `/dev/ttyUSB0`; numbering can change if other USB serial devices are attached. If there is no unique `by-id` link, use a verified `by-path` link or administrator-managed alias. The serial format is 4800 baud, 8 data bits, odd parity, and one stop bit. Leave flow control disabled and omit Telnet/RFC 2217, banners, and open/close strings. Use an isolated two-wire RS-485 adapter that supports automatic direction control, or verify the vendor-specific direction setup separately.
+
+7. **Enable ser2net at boot.** Exit picocom first. If the legacy Node service uses the same adapter, stop it and disable its autostart as part of the cutover (`sudo systemctl disable --now nodecurtain.service`). Then apply and verify the gateway configuration:
 
    ```bash
-   sudo systemctl enable ser2net
-   sudo systemctl restart ser2net
-   systemctl status ser2net --no-pager
-   sudo journalctl -u ser2net -n 30 --no-pager
-   ss -ltn 'sport = :2000'
+   sudo systemctl enable ser2net.service
+   sudo systemctl restart ser2net.service
+   systemctl is-enabled ser2net.service
+   systemctl status ser2net.service --no-pager
+   sudo journalctl -u ser2net.service -n 30 --no-pager
+   sudo ss -ltnp | grep ser2net
    ```
 
-   Confirm that the listener is on `127.0.0.1:2000`, not a wildcard address. A listening socket does not prove the adapter can open or that a Somfy node responds. Do not send arbitrary test bytes to an installed bus. The approved read-only exchange and on-wire checks are separate [SI06 acceptance requirements](docs/Ser2netSpec.md#use).
+   Expect `enabled`, an active service, and a listener on the configured address, such as `192.168.1.89:2000` for direct LAN access, not a wildcard address. At boot, ser2net starts listening; it normally opens the configured serial device only when a client connects. A listening socket does not prove the adapter can open or that a Somfy node responds. Do not send arbitrary test bytes to an installed bus. The approved read-only exchange and on-wire checks are separate [SI06 acceptance requirements](docs/Ser2netSpec.md#use).
 
-8. For authorized remote development, use SSH local forwarding rather than exposing the raw TCP listener. Run this on the client, replacing the destination with the Pi's SSH login:
+8. **Connect directly from another computer.** From a computer allowed by the Pi's firewall, use the Pi's LAN IP and the TCP port from step 6 (`192.168.1.89:2000` in this example). 
 
-   ```bash
-   ssh -N -L 127.0.0.1:2000:127.0.0.1:2000 pi-user@pi-host
+View communication with telnet.  Assume curtain pi URL is 192.168.1.89 with ser2net port 2000:
+   ```cmd
+   telnet 192.168.1.89 2000
+   ```
+Check TCP reachability from Windows PowerShell:
+
+   ```powershell
+   Test-NetConnection -ComputerName 192.168.1.89 -Port 2000
    ```
 
-   Once the real-mode client is implemented, set `gateway.host` to `127.0.0.1` and `gateway.port` to `2000` in its full configuration, whether colocated or using this tunnel. Use the [gateway configuration contract](docs/Ser2netSpec.md#interface) for deadlines. Do not add these settings to the initial-system YAML profile.
+   `TcpTestSucceeded : True` means the TCP port was reachable, not that the serial adapter opened or that a motor replied. Set the future real-mode client's `gateway.host` and `gateway.port` to the same LAN endpoint. Do not add these settings to the initial-system YAML profile.
+
+9. **Optional: verify a read-only SDN exchange from the client.** On an approved read-only rig, confirm the stationary Front Door motor at `0x065F07` and confirm that the source address `0x0000A5` is unused, as in step 4. Close picocom and any other gateway client, and wait for the bus to be idle. Run this in Windows PowerShell on the authorized computer. It sends the same binary `GET_MOTOR_POSITION` fixture once, prints the returned bytes, and closes the connection without retrying:
+
+   ```powershell
+   $gatewayHost = '192.168.1.89'
+   $gatewayPort = 2000
+   [byte[]]$request = 0xF3,0xF4,0xFD,0x00,0x00,0xA5,0xF8,0xA0,0xF9,0x06,0x1A
+   $client = [Net.Sockets.TcpClient]::new()
+   $reply = [Collections.Generic.List[byte]]::new()
+
+   try {
+      if (-not $client.ConnectAsync($gatewayHost, $gatewayPort).Wait(2000)) {
+         throw 'TCP connection timed out.'
+      }
+      $stream = $client.GetStream()
+      $stream.WriteTimeout = 1000
+      $stream.Write($request, 0, $request.Length)
+      'TX: ' + [BitConverter]::ToString($request).Replace('-', ' ')
+
+      $timer = [Diagnostics.Stopwatch]::StartNew()
+      $frameLength = 0
+      while ($reply.Count -lt 32 -and $timer.ElapsedMilliseconds -lt 1000) {
+         $stream.ReadTimeout = [Math]::Max(1, 1000 - $timer.ElapsedMilliseconds)
+         $value = $stream.ReadByte()
+         if ($value -eq -1) { break }
+         $reply.Add([byte]$value)
+         if ($reply.Count -eq 2) { $frameLength = ($reply[1] -bxor 0xFF) -band 0x3F }
+         if ($frameLength -ge 11 -and $reply.Count -eq $frameLength) { break }
+      }
+   } catch {
+      Write-Warning $_.Exception.Message
+   } finally {
+      $client.Close()
+   }
+
+   if ($reply.Count) {
+      'RX: ' + [BitConverter]::ToString($reply.ToArray()).Replace('-', ' ')
+   } else {
+      'RX: no bytes received'
+   }
+   ```
+
+   The expected `POST_MOTOR_POSITION` reply starts with wire byte `F2`. For a valid result, compare the complete reply, motor address, and checksum with the approved fixture or independent bus evidence; a timeout, partial frame, or echoed request is not a pass. This manual probe does not replace the production backend and on-wire checks required for [SI06](docs/Ser2netSpec.md#use).
 
 The instructions below describe the retained legacy Node.js system.
-
-# CurtainControl?Node.js control of Somfy SDN curtains and keypads??
-1) log into the raspberry pi with putty?
-2) install node.js into raspberry pi?	
-	>wget http://node-arm.herokuapp.com/node_latest_armhf.deb
-	>sudo dpkg -i node_latest_armhf.deb
-3) copy node project to raspberry pi path "/home/pi/CurtainControl" with winscp
-3  alt) sync project from git:
-# create source code archive  
-> git clone https://github.com/bhlarson/CurtainControl.git  
-> cd CurtainControl
-# sync with github repository after archive created  
-> git pull origin master
-# update dependencies  
-> nmp update
-#  install and build serialport
-> npm install serialport --unsafe-perm --build-from-source  
-4) execute project with debugger
->node RemoteDebug.js server.js
-5) execute project
->node server.js
-6) auto start:?	
-	a) Log into to pi as root in putty?
-	b) Copy  �nodecurtain.service� to /etc/system/system	
-	c) Enable and start:
-		$  sudo systemctl enable nodecurtain.service
-		$  sudo systemctl restart nodecurtain.service
-		$  sudo systemctl disable nodecurtain.service
-		$ ps aux
-7) Console out logged to "/var/log/syslog" startup logged to "/var/log/messages"??Create mysql datbase:????
-
-Notes: Set timezone: >sudo dpkg-reconfigure tzdata?Reboot: >sudo reboot
->ps <- list running processes
-> pidof node  <-  node process id

@@ -10,3 +10,6 @@ Keep one report per qualifying task using the [PACR persistence rules](../method
 | 2026-12-26 | Place CurtainController below MQTT | `_shared` | Short | Documentation checks passed | Pending | [Report](_shared/20261226T053027Z-controller-below-mqtt/report.md) | Uncommitted |
 | 2026-12-29 | Specify ser2net console verification | ser2net | Short | Documentation checks passed; integration not run | Pending | [Report](ser2net/20261229T144536Z-console-verification/report.md) | Uncommitted |
 | 2026-12-29 | Document the picocom position check | ser2net | Short | Documentation checks passed; live check not run | Pending | [Report](ser2net/20261229T161638Z-picocom-position-check/report.md) | Uncommitted |
+| 2026-12-29 | Document ser2net port discovery and startup | ser2net | Short | Documentation checks passed; live startup not run | Pending | [Report](ser2net/20261229T162120Z-port-discovery-and-startup/report.md) | Uncommitted |
+| 2026-12-29 | Document restricted LAN access to ser2net | ser2net | Short | Documentation checks passed; live access not tested | Pending | [Report](ser2net/20261229T162950Z-restricted-lan-listener/report.md) | Uncommitted |
+| 2026-12-29 | Document direct LAN SDN verification | ser2net | Short | Loopback probe passed; live SDN check not run | Pending | [Report](ser2net/20261229T170754Z-direct-lan-sdn-probe/report.md) | Uncommitted |
