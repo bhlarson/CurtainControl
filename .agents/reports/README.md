@@ -13,3 +13,6 @@ Keep one report per qualifying task using the [PACR persistence rules](../method
 | 2026-12-29 | Document ser2net port discovery and startup | ser2net | Short | Documentation checks passed; live startup not run | Pending | [Report](ser2net/20261229T162120Z-port-discovery-and-startup/report.md) | Uncommitted |
 | 2026-12-29 | Document restricted LAN access to ser2net | ser2net | Short | Documentation checks passed; live access not tested | Pending | [Report](ser2net/20261229T162950Z-restricted-lan-listener/report.md) | Uncommitted |
 | 2026-12-29 | Document direct LAN SDN verification | ser2net | Short | Loopback probe passed; live SDN check not run | Pending | [Report](ser2net/20261229T170754Z-direct-lan-sdn-probe/report.md) | Uncommitted |
+| 2026-12-29 | Clarify SdnApi communication directions | sdnapi | Short | Documentation checks passed | Pending | [Report](sdnapi/20261229T185945Z-interface-directions/report.md) | Uncommitted |
+| 2026-12-29 | Specify SdnApi functions and wire framing | sdnapi | Short | Documentation checks passed; live behavior not tested | Pending | [Report](sdnapi/20261229T203749Z-functions-and-wire-framing/report.md) | Uncommitted |
+| 2026-12-29 | Specify SdnApi address input formats | sdnapi | Short | Documentation checks passed | Pending | [Report](sdnapi/20261229T212741Z-address-input-formats/report.md) | Uncommitted |

@@ -1,13 +1,137 @@
 # SdnApi service
 
+**Status:** Target interface proposal. The existing [Milestone 2 contract](curtain-control-requirements.md#milestone-2-sdnapi) still governs implementation scope and acceptance. This document does not enable the proposed methods or authorize device access.
+
 ## Description
 
-SdnApi service is implemented as the python class CSdnApi in sdn_api.py.  It executes Somfy SDN requests and returns formatted responses. It owns protocol validation, framing, reply matching, and shared bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy.
+The retained Python class [SdnApi](../curtain_control_app/sdn_api.py) executes Somfy SDN requests and decodes reports. It owns protocol validation, framing, reply matching, and shared bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy.
 
 ## Interface
 
-- Northbound: accept private, policy-approved device requests and read queries from CurtainController. Return correlated transmission results or typed errors, and deliver decoded motor observations and device health. CurtainController owns the [client-facing MQTT boundary](contracts/README.md#mqtt-device-integration-target).
-- Southbound: use exactly one byte backend, either the [raw TCP backend for ser2net](Ser2netSpec.md) or [SdnSim](curtain-control-requirements.md#milestone-4-sdnsim--web-client). MQTT clients never use the byte interface.
+- CurtainController sends private, policy-approved device requests and read queries to SdnApi. SdnApi returns correlated transmission results or typed errors to CurtainController and delivers decoded motor observations and device health. CurtainController owns the [client-facing MQTT boundary](contracts/README.md#mqtt-device-integration-target).
+- SdnApi sends encoded SDN frames to one byte backend and receives raw byte chunks from that same backend. The backend is either the [raw TCP backend for ser2net](Ser2netSpec.md) or [SdnSim](curtain-control-requirements.md#milestone-4-sdnsim--web-client). MQTT clients never use the byte interface.
+
+### Functional API
+
+These are target signatures on one shared `SdnApi` instance; `self` is omitted. Use fixed, typed parameters, with no arbitrary opcode, untyped DATA, or wildcard arguments. `MotorAddress` and `GroupAddress` are distinct validated 24-bit address types. `ControlTarget` is their union. Device I/O is asynchronous; `capabilities()` is a cached lookup. Each profile defines supported methods, DATA codecs, addressed responses, and legal values. Reject unsupported operations and invalid parameters before writing.
+
+When constructing a private SdnApi address type, accept a string with the `0x` prefix and one to six hexadecimal digits (either digit case), or an integer in `0..0xFFFFFF`. For example, `"0x065F07"` and `417543` identify the same motor. Normalize both forms to the same integer before applying the motor or group type's reserved-address rules and encoding the frame. Reject bare or decimal strings, booleans, floats, and out-of-range values. This does not change the [public configuration and API format](curtain-control-requirements.md#L258): quoted `0x`-prefixed hexadecimal with six uppercase digits.
+
+| Session and control signature | Result or behavior |
+| --- | --- |
+| `start()` | `None`; open one configured byte backend and start one receive task. Construction does not do I/O. |
+| `close()` | `None`; cancel pending requests and close the backend within the configured deadline. This is not a motor stop. |
+| `reconnect()` | `None`; start a new connection generation, mark old observations stale, and do not replay writes. |
+| `capabilities(motor: MotorAddress)` | `DeviceCapabilities`; distinguish configured, verified, and unsupported capabilities without probing the bus. |
+| `ctl(target: ControlTarget, command: SimpleControl)` | `DispatchReceipt`; `OPEN_LIMIT`, `CLOSE_LIMIT`, or `STOP`, with fixed DATA supplied internally. |
+| `move_to_percent(target: ControlTarget, position: PositionPercent)` | `DispatchReceipt`; validated percent using the selected device profile. |
+| `move_to_pulses(target: ControlTarget, position: PulsePosition)` | `DispatchReceipt`; absolute position in pulses. |
+| `move_to_preset(target: ControlTarget, preset: PresetIndex)` | `DispatchReceipt`; move to a stored intermediate position. |
+| `move_momentary(target: ControlTarget, direction: Direction, duration: MoveDuration, speed: SpeedSelector)` | `DispatchReceipt`; timed directional movement. |
+| `cancel_adjustment(target: ControlTarget)` | `DispatchReceipt`; profile-specific adjustment cancellation, not ordinary stop. |
+| `step_preset(target: ControlTarget, direction: Direction)` | `DispatchReceipt`; move to the next preset in the specified direction. |
+| `jog_pulses(target: ControlTarget, direction: Direction, distance: PulseDistance)` | `DispatchReceipt`; relative pulse movement. |
+| `jog_timed(target: ControlTarget, direction: Direction, duration: MoveDuration)` | `DispatchReceipt`; relative timed movement. |
+| `wink(motor: MotorAddress)` | `DispatchReceipt`; physical identification movement, not a read-only query. |
+
+`DispatchReceipt` reports transmission and, only when implemented and requested, acknowledgment. Neither confirms that motion finished. CurtainController resolves group membership, decides policy, and verifies every motor. Use a native group frame only for a verified group and uniform command; otherwise Controller dispatches individual motor commands. Do not send group queries.
+
+| Read signature | Result |
+| --- | --- |
+| `get_position(motor: MotorAddress, timeout: ReplyTimeout)` | `PositionReport`; pulses, position percentage and supported preset/tilt fields. |
+| `get_status(motor: MotorAddress, timeout: ReplyTimeout)` | `StatusReport`; motion status, direction, command source, and cause. |
+| `get_limits(motor: MotorAddress, timeout: ReplyTimeout)` | `LimitsReport`. |
+| `get_direction(motor: MotorAddress, timeout: ReplyTimeout)` | `RotationDirection`. |
+| `get_rolling_speed(motor: MotorAddress, timeout: ReplyTimeout)` | `RollingSpeedReport`. |
+| `get_tilting_speed(motor: MotorAddress, timeout: ReplyTimeout)` | `TiltingSpeedReport`, only for a verified tilting profile. |
+| `get_preset(motor: MotorAddress, index: PresetIndex, timeout: ReplyTimeout)` | `PresetReport`; includes whether the slot is configured. |
+| `get_dct_lock(motor: MotorAddress, input_id: DctInput, timeout: ReplyTimeout)` | `DctLockReport`; input lock state, not a button press. |
+| `get_network_lock(motor: MotorAddress, timeout: ReplyTimeout)` | `NetworkLockReport`. |
+| `get_app_mode(motor: MotorAddress, timeout: ReplyTimeout)` | `AppModeReport`, where supported. |
+| `get_factory_default_status(motor: MotorAddress, setting: FactorySetting, timeout: ReplyTimeout)` | `FactoryDefaultReport`; this read changes nothing. |
+| `get_node_address(motor: MotorAddress, timeout: ReplyTimeout)` | `NodeAddressReport`; addressed read only. |
+| `get_label(motor: MotorAddress, timeout: ReplyTimeout)` | `NodeLabel`. |
+| `get_serial_number(motor: MotorAddress, timeout: ReplyTimeout)` | `DeviceSerialNumber`. |
+| `get_stack_version(motor: MotorAddress, timeout: ReplyTimeout)` | `StackVersion`. |
+| `get_app_version(motor: MotorAddress, timeout: ReplyTimeout)` | `AppVersion`. |
+| `get_group_slot(motor: MotorAddress, slot: GroupSlot, timeout: ReplyTimeout)` | `GroupSlotReport`; motor-programmed membership, separate from application inventory. |
+| `get_network_stats(motor: MotorAddress, timeout: ReplyTimeout)` | `NetworkStatsReport`. |
+| `get_network_error_stats(motor: MotorAddress, timeout: ReplyTimeout)` | `NetworkErrorStatsReport`. |
+
+`ReplyTimeout` is positive and finite. Register a waiter before writing; allow at most one outstanding query per bus. Match a valid report by command, motor, profile-defined destination and selector when available, and current connection generation. On timeout, quiesce before repeating an indistinguishable query. A late or unmatched report may update observations but must not complete an obsolete request. Report validation, transport, NACK (where supported), and timeout errors distinctly. Routine operation starts with open, close, stop, percentage, position, and status under the governing milestone.
+
+#### Commissioning and service operations
+
+The proposed `SET` methods below are disabled until the command profile, authorization, and independent wire fixtures are approved. They return `ConfigurationReceipt`, distinguishing a write, an acknowledgment when supported, and verified readback where available. The API must not turn an acknowledged write into a claim of verified state.
+
+| Fixed signature | Verification or scope |
+| --- | --- |
+| `set_limit(motor: MotorAddress, change: LimitChange, auth: MaintenanceAuthorization)` | `get_limits`. |
+| `set_direction(motor: MotorAddress, direction: RotationDirection, auth: MaintenanceAuthorization)` | `get_direction`. |
+| `set_rolling_speed(motor: MotorAddress, speeds: RollingSpeeds, auth: MaintenanceAuthorization)` | `get_rolling_speed`. |
+| `set_tilting_speed(motor: MotorAddress, speeds: TiltingSpeeds, auth: MaintenanceAuthorization)` | `get_tilting_speed` on a verified tilting profile. |
+| `set_preset(motor: MotorAddress, index: PresetIndex, position: PulsePosition, auth: MaintenanceAuthorization)` | Read the same preset index. |
+| `delete_preset(motor: MotorAddress, index: PresetIndex, auth: MaintenanceAuthorization)` | Verify the same index is unset. |
+| `set_dct_lock(motor: MotorAddress, change: DctLockChange, auth: MaintenanceAuthorization)` | Verify the addressed input lock with `get_dct_lock`. |
+| `set_network_lock(motor: MotorAddress, change: NetworkLockChange, auth: MaintenanceAuthorization)` | Verify with `get_network_lock`. |
+| `set_app_mode(motor: MotorAddress, mode: AppMode, auth: MaintenanceAuthorization)` | Profile-gated; verify with `get_app_mode`. |
+| `set_label(motor: MotorAddress, label: NodeLabel, auth: MaintenanceAuthorization)` | `get_label`. |
+| `set_group_slot(motor: MotorAddress, slot: GroupSlot, group: GroupAddress, auth: MaintenanceAuthorization)` | Read the same slot back; changing application membership does not call this method. |
+| `clear_group_slot(motor: MotorAddress, slot: GroupSlot, auth: MaintenanceAuthorization)` | Verify the same slot is empty; require documented clear semantics. |
+| `set_network_stats(motor: MotorAddress, change: NetworkStatsChange, auth: MaintenanceAuthorization)` | Disabled pending the referenced stack specification and fixtures. |
+| `discover_nodes(plan: DiscoveryPlan, auth: MaintenanceAuthorization)` | `DiscoveryReport`; isolated service procedure, not a routine group or broadcast query. |
+| `restore_factory_settings(motor: MotorAddress, selection: FactoryResetSelection, auth: MaintenanceAuthorization)` | `ResetReceipt`; separate commissioning procedure, excluded from normal Controller actions. |
+
+The Sonesse profile's command catalog is not proof of device support. Keep ILTv2 compatibility and vendor-internal `PROC` messages in separate, disabled-by-default profiles. The [command compatibility matrix](curtain-control-requirements.md#sdn-document-and-javascript-compatibility-matrix) records unresolved legacy IDs and must be consulted before enabling any extension.
+
+#### Reading keypad and other bus messages
+
+Receive methods consume events from the same receive task used for query replies. They do not issue a request or read the backend independently. Stream iterators release their subscriptions when closed. One-shot subscribers shall close their handles explicitly. A subscription's capacity is positive and bounded; overflow or reconnect reports a `StreamGap` instead of silently implying continuous observation.
+
+| Fixed signature | Result |
+| --- | --- |
+| `keypad_events(keypad: KeypadAddress, capacity: QueueCapacity)` | `AsyncIterator[KeypadStreamItem]`; known keypad commands and verified button transitions only. |
+| `motor_activity_events(motor: MotorAddress, capacity: QueueCapacity)` | `AsyncIterator[MotorActivityStreamItem]`; decoded position, status, and local-input observations. |
+| `bus_events(selection: BusEventSelection, capacity: QueueCapacity)` | `AsyncIterator[BusStreamItem]`; selected events in receive order for correlation across devices. |
+| `subscribe_messages(selection: BusEventSelection, capacity: QueueCapacity)` | `BusEventSubscription`; create a bounded cursor for one-shot reads without starting another receiver. |
+| `read_next_event(subscription: BusEventSubscription, timeout: ReplyTimeout)` | `BusStreamItem`; a typed timeout means no matching event was observed. |
+| `close_subscription(subscription: BusEventSubscription)` | `None`; release only the consumer's cursor, not the bus connection. |
+
+```python
+KeypadStreamItem = ButtonTransitionObserved | KeypadCommandObserved | StreamGap
+MotorActivityStreamItem = LocalMotorActivityObserved | MotorReportObserved | StreamGap
+BusStreamItem = SdnBusEvent | StreamGap
+```
+
+Every event carries receipt time and monotonic time, connection generation, frame sequence, and source address when known. A matched reply and its published observation share the same frame identity. `BusEventSelection` selects named categories such as keypad commands, motor reports, unmatched replies, unknown validated frames, and link health; it is not an arbitrary payload filter.
+
+| Event | Required evidence |
+| --- | --- |
+| `ButtonTransitionObserved` | Verified keypad protocol or independent captures identify the button and actual press, release, or hold transition. |
+| `KeypadCommandObserved` | A known keypad emitted a validated command. Record the action and motor/group target when decoded; this does not imply a specific physical button transition. |
+| `LocalMotorActivityObserved` | Fresh motor feedback establishes local-input activity. A repeated DCT source flag or `GET_DCT_LOCK` report does not establish a new press. |
+| `MotorReportObserved` | Valid motor DATA; distinguish a matched reply from an unmatched observation. Preserve unknown source rather than inferring a keypad. |
+| `StreamGap` | Observation continuity is broken. Rebuild state through fresh reports; do not infer missed button events. |
+
+Do not retransmit an observed keypad command already on the bus. DCT-connected buttons may leave only motor status evidence; exact transitions then require a separate verified input source. Use approved passive captures for the [installed switches](../curtains.yaml#L207) before promising button-level events. `POST`, `ACK`, and `NACK` are decoded by the receive path; the production Controller does not emit them through a public `post()` method.
+
+### Bit-wise framing and JavaScript precedence
+
+Use the [Sonesse 30 RS485 profile](../Documents/sonesse-30-rs485_profile.pdf) for device command/DATA definitions and the [system SDN protocol contract](curtain-control-requirements.md#sdn-protocol) for the common header. Where the sources conflict, the byte sequence produced by [JavaScript `SomfyMsg`](../sdn-protocol.js#L176) is authoritative for the legacy compatibility profile. Do not use the legacy receive parser as a format reference. Conflicting command names or IDs without a verified encoder/capture remain disabled rather than inferring a wire action from the name alone.
+
+The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits sent bit 0 first, odd parity, and one stop bit (`1`). UART bit order is separate from the order of bytes in multi-byte fields. A message has no delimiter byte: use the validated length, checksum, and idle/timing requirements. Let `L` be total frame bytes including the checksum and `D` be DATA bytes: `L = 11 + D`, `0 <= D <= 21` in the current contract.
+
+| Zero-based byte offset | Logical bits and fields | JavaScript-compatible wire bytes |
+| --- | --- | --- |
+| `0` | Bits `7:0`: command (`MSG`). | `NOT8(MSG)`. |
+| `1` | Bit `7`: ACK requested; bit `6`: reserved EXT; bits `5:0`: total `L`. These are logical bits before inversion. | `NOT8(L)` for current writes. The JavaScript encoder sets neither flag. For receive validation after inversion use masks `0x80`, `0x40`, and `0x3F` respectively. |
+| `2` | Bits `7:4`: source node type; bits `3:0`: destination node type. Master-to-ST30 logical value is `0x02`. | The JavaScript encoder fixes the logical request value to `0x02`, giving wire `0xFD`. Decode device reply types separately, including logical ST30-to-master `0x20`; do not use the fixed request value for reports. |
+| `3..5` | 24-bit source node address, or group ID for native group control. | Source bits `23:16`, `15:8`, `7:0`, in that order, **not inverted**. This overrides the documented least-significant-byte-first, inverted source format. |
+| `6..8` | 24-bit motor destination for a point-to-point request. Native group control uses logical destination `0x000000`. | Apply `NOT8` to destination bits `7:0`, `15:8`, `23:16`, in that order. Group destination is therefore `FF FF FF` on wire; it is not a logical broadcast. |
+| `9..L-3` | `D` command-specific DATA bytes; absent when `L = 11`. Numeric DATA order is defined by the command. | `NOT8` each DATA byte in order. For example, non-tilting legacy `CTRL_MOVETO` DATA is `[function, value_low, value_high, 0x00]` before inversion. |
+| `L-2`, `L-1` | 16-bit additive checksum. | Sum the actual transmitted bytes at offsets `0..L-3` modulo `65536`, including the unchanged source bytes. Append bits `15:8` then `7:0`, without inversion. |
+
+`NOT8(x) = x XOR 0xFF` for an unsigned byte. Example fixture: a no-DATA `GET_MOTOR_POSITION` (`0x0C`), source `0x0000A5`, destination `0x065F07`, produces `F3 F4 FD 00 00 A5 F8 A0 F9 06 1A`. This is an offline wire-format example, not authorization to transmit. A strict documented encoding, if later needed, requires a separately selected and verified profile; do not silently switch framing or retry with a different encoding.
 
 ## Use
 
