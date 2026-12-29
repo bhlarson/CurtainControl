@@ -4,12 +4,12 @@
 
 ## Description
 
-The retained Python class [SdnApi](../curtain_control_app/sdn_api.py) executes Somfy SDN requests and decodes reports. It owns protocol validation, framing, reply matching, and shared bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy.
+The Python class [SdnApi](../curtain_control_app/sdn_api.py) exchanges Somfy SDN requests and reports with the real device network through ser2net. It owns protocol validation, framing, reply matching, and bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy. Simulation and recording are not constructor options or responsibilities of this class.
 
 ## Interface
 
 - CurtainController sends private, policy-approved device requests and read queries to SdnApi. SdnApi returns correlated transmission results or typed errors to CurtainController and delivers decoded motor observations and device health. CurtainController owns the [client-facing MQTT boundary](contracts/README.md#mqtt-device-integration-target).
-- SdnApi sends encoded SDN frames to one byte backend and receives raw byte chunks from that same backend. The backend is either the [raw TCP backend for ser2net](Ser2netSpec.md) or [SdnSim](curtain-control-requirements.md#milestone-4-sdnsim--web-client). MQTT clients never use the byte interface.
+- SdnApi sends encoded SDN frames to the [raw TCP backend for ser2net](Ser2netSpec.md) and receives raw byte chunks from that same connection. MQTT clients never use the byte interface.
 
 ### Functional API
 
@@ -19,8 +19,9 @@ When constructing a private SdnApi address type, accept a string with the `0x` p
 
 | Session and control signature | Result or behavior |
 | --- | --- |
-| `start()` | `None`; open one configured byte backend and start one receive task. Construction does not do I/O. |
-| `close()` | `None`; cancel pending requests and close the backend within the configured deadline. This is not a motor stop. |
+| `__init__(address: str, port: int)` | Validate the ser2net endpoint without opening a socket. The gateway IP address is distinct from the fixed, legacy SDN controller source `0x000001`. Bus timing and deadlines are internal, not constructor inputs. |
+| `start()` | `None`; open the TCP connection and start one receive task. |
+| `close()` | `None`; cancel pending requests and close the TCP connection within the backend deadline. This is not a motor stop. |
 | `reconnect()` | `None`; start a new connection generation, mark old observations stale, and do not replay writes. |
 | `capabilities(motor: MotorAddress)` | `DeviceCapabilities`; distinguish configured, verified, and unsupported capabilities without probing the bus. |
 | `ctl(target: ControlTarget, command: SimpleControl)` | `DispatchReceipt`; `OPEN_LIMIT`, `CLOSE_LIMIT`, or `STOP`, with fixed DATA supplied internally. |
@@ -137,6 +138,38 @@ The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits se
 
 CurtainController calls SdnApi directly to send approved device commands and consume feedback for operation verification. Validate the private device path with isolated fixtures and retain the protocol and hardware checks under the existing milestones.
 
+```python
+from curtain_control_app.sdn_api import SdnApi
+
+sdn = SdnApi(gateway_host, gateway_port)
+```
+
+The [read-only example](../examples/sdn_read_only.py) queries position and status for [Sunroom SE1](../curtains.yaml#L72), address `0x067944`. Run only on a separately approved read-only rig with exclusive gateway access and verified UART settings. Verify that the fixed SDN source `0x000001` is unused on that rig. The [Basement switch](../curtains.yaml#L207) is listed at that address, so do not run this client on the installed bus while that switch shares the address. For example, on an isolated approved rig at `192.168.1.89:2000`:
+
+```text
+python -m examples.sdn_read_only --host 192.168.1.89 --port 2000 --confirm-read-only-rig --confirm-legacy-source-unused
+```
+
+The example sends no movement or configuration command. A successful JSON response does not replace the independent capture, timing, and approval required by the [Milestone 2 checks](curtain-control-requirements.md#milestone-2-sdnapi).
+
+### Live integration test
+
+The [SDN query test](../tests/test_sdn_queries.py) uses only a live ser2net server. Its defaults are `192.168.1.89:2000` and [Sunroom SE3](../curtains.yaml#L90), `0x06796E`. It skips unless explicitly enabled. Before enabling it, confirm exclusive gateway access, verify the serial settings, and approve the endpoint and motor for read-only queries. Override the defaults with `CURTAINCONTROL_SDN_HOST`, `CURTAINCONTROL_SDN_PORT`, and `CURTAINCONTROL_SDN_MOTOR` only for another approved rig.
+
+From PowerShell, only if the fixed source `0x000001` is verified unused on that bus. `CURTAINCONTROL_SDN_CONTROLLER` confirms the fixed address; it does not override it:
+
+```powershell
+$env:CURTAINCONTROL_SDN_CONTROLLER = '0x000001'
+$env:CURTAINCONTROL_LIVE_SDN = '1'
+try {
+	python -m pytest tests/test_sdn_queries.py -m hardware -v
+} finally {
+	Remove-Item Env:CURTAINCONTROL_LIVE_SDN, Env:CURTAINCONTROL_SDN_CONTROLLER
+}
+```
+
+Once enabled, a connection or query failure fails the test; it never falls back to a fake. This check reads position and status only. It does not cover the separately specified isolated fault cases or substitute for independent on-wire evidence.
+
 ## Design
 
-Keep the Controller's MQTT adapter separate from SDN framing, transaction scheduling, and byte transport. Run one active SdnApi instance per bus, with one backend receive owner and serialized bus transactions. Simulated execution keeps the same private device interface without connecting to the gateway. Report transport health and decoded feedback separately from command results so a successful write is not mistaken for movement.
+Keep the Controller's MQTT adapter separate from SDN framing, transaction scheduling, and byte transport. Run one active SdnApi instance per bus, with one TCP receive owner and serialized bus transactions. Report transport health and decoded feedback separately from command results so a successful write is not mistaken for movement. Simulation and persistent recording require separate integration outside this real gateway class; later-milestone requirements that describe injecting them into SdnApi need reconciliation before those milestones are implemented.

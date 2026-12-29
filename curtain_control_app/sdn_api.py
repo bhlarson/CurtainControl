@@ -4,25 +4,26 @@ from __future__ import annotations
 import asyncio
 import heapq
 import itertools
+import math
+import re
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import IntEnum
-from typing import Any, AsyncIterator, Callable, Literal, Optional, Union
+from typing import AsyncIterator, Callable, Literal, Optional, Union
 
 from pydantic import (BaseModel, ConfigDict, Field, field_serializer, field_validator,
                       model_validator)
 
-from clock import Clock, SystemClock
-from models import (MovementRequest, SdnError, SdnFrameError, SdnTimeoutError,  # noqa: F401
-                    SdnTransportError, SdnValidationError)
-
-from .config import SdnConfig
-from .sdn_sim import SdnRecorder, SdnSim, SdnTrace
+from .sdn_support import (Clock, MovementRequest, SdnError, SdnFrameError, SdnTimeoutError,
+                          SdnTransportError, SdnValidationError, SystemClock)
+from .tcp_backend import TcpByteBackend
 
 MSG_OVERHEAD = 11
 MAX_FRAME_LENGTH = 32
 MAX_DATA_LENGTH = MAX_FRAME_LENGTH - MSG_OVERHEAD
 MAX_ADDRESS = 0xFFFFFF
+CONTROLLER_ADDRESS = 0x000001
 ACK_MASK, EXT_MASK, LEN_MASK = 0x80, 0x40, 0x3F  # assumption recorded in implementation report
 REQUEST_NODE_TYPE = 0x02  # JavaScript ST30 device byte (master -> ST30)
 REPLY_NODE_TYPE = 0x20  # ST30 -> master (high nibble source type)
@@ -104,7 +105,7 @@ def move_data(move: MoveType, value: int = 0) -> bytes:
 STOP_DATA = b"\x00"
 
 
-def encode_requests(request: MovementRequest, controller_address: int = 1) -> list[bytes]:
+def encode_requests(request: MovementRequest, controller_address: int = CONTROLLER_ADDRESS) -> list[bytes]:
     """Frames for every wire destination in the request (one group frame, or one per member)."""
     caps = request.capabilities
     if request.action == "stop":
@@ -130,19 +131,28 @@ def encode_requests(request: MovementRequest, controller_address: int = 1) -> li
     return [sdn_msg(controller_address, member.address, command, data) for member in request.members]
 
 
-def encode_request(request: MovementRequest, controller_address: int = 1) -> bytes:
+def encode_request(request: MovementRequest, controller_address: int = CONTROLLER_ADDRESS) -> bytes:
     frames = encode_requests(request, controller_address)
     if len(frames) != 1:
         raise SdnValidationError("request addresses more than one wire destination")
     return frames[0]
 
 
-def build_query(command: Command, address: int, controller_address: int = 1) -> bytes:
+def _query_motor_address(address: int | str) -> int:
+    if isinstance(address, str):
+        if re.fullmatch(r"0x[0-9a-fA-F]{1,6}", address) is None:
+            raise SdnValidationError("address must be 0x followed by 1 to 6 hexadecimal digits")
+        address = int(address, 16)
+    addr = _check_u24(address, "address")
+    if addr in (0, MAX_ADDRESS):
+        raise SdnValidationError("a query must address a motor, not zero or broadcast")
+    return addr
+
+
+def build_query(command: Command, address: int | str, controller_address: int = CONTROLLER_ADDRESS) -> bytes:
     if command not in (Command.GET_MOTOR_POSITION, Command.GET_MOTOR_STATUS):
         raise SdnValidationError("unsupported query")
-    if _check_u24(address, "address") == 0:
-        raise SdnValidationError("a query must address a motor, not zero or broadcast")
-    return sdn_msg(controller_address, address, command, b"")
+    return sdn_msg(controller_address, _query_motor_address(address), command, b"")
 
 
 def _decode_fields(raw: bytes) -> dict:
@@ -394,56 +404,28 @@ class _Waiter:
 
 
 class SdnApi:
-    """Selects exactly one byte backend and owns encoding, bus arbitration, queries, parsing, and tracing."""
+    """Owns a ser2net session, SDN encoding, bus arbitration, and reply matching."""
 
     SdnMsg = staticmethod(sdn_msg)
     decode_frame = staticmethod(decode_frame)
     encode_request = staticmethod(encode_request)
 
-    def __init__(self, backend_config: SdnConfig, serial_interface: Any = None, simulator: Any = None,
-                 recorder: Optional[SdnRecorder] = None, clock: Optional[Clock] = None) -> None:
-        if backend_config.mode == "real":
-            if serial_interface is None or simulator is not None or isinstance(serial_interface, SdnSim):
-                raise SdnValidationError("real mode requires exactly one serial interface and no simulator")
-            backend = serial_interface
-        else:
-            if simulator is None or serial_interface is not None or not isinstance(simulator, SdnSim):
-                raise SdnValidationError("simulated mode requires exactly one SdnSim and no serial interface")
-            backend = simulator
-        for name in ("open", "close", "read", "write"):
-            if not callable(getattr(backend, name, None)):
-                raise SdnValidationError("backend does not implement the byte-transport contract")
-        self._config = backend_config
-        self._backend = backend
-        self._simulator = simulator
-        self._recorder = recorder
-        self._clock = clock or SystemClock()
-        self._controller = backend_config.controller_address
-        self._min_interval = backend_config.bus_min_interval_seconds
-        self._parser = FrameParser(self._clock, backend_config.receive_buffer_bytes,
-                                   backend_config.incomplete_frame_expiry_seconds)
+    def __init__(self, address: str = "192.168.1.89", port: int = 2000) -> None:
+        self._backend = TcpByteBackend(address, port)
+        self._min_interval = 0.1
+        self._parser = FrameParser()
         self._generation = 0
         self._frame_seq = 0
         self._connected = False
         self._receive_task: Optional[asyncio.Task[None]] = None
-        self._recorder_started = False
         self._waiter: Optional[_Waiter] = None
         self._bus_busy = False
         self._bus_waiters: list[tuple[int, int, asyncio.Future[None]]] = []
         self._bus_seq = itertools.count()
         self._last_activity = float("-inf")
         self._subscribers: list[asyncio.Queue[SdnEvent]] = []
-        self._chunk_index = 0
-        self.invalid_replies = 0
-        self.timeouts = 0
-        self.dropped_events = 0
-        self.trace: Optional[SdnTrace] = None
 
     # ---- properties
-    @property
-    def mode(self) -> str:
-        return self._config.mode
-
     @property
     def connection_generation(self) -> int:
         return self._generation
@@ -452,12 +434,8 @@ class SdnApi:
     def connected(self) -> bool:
         return self._connected
 
-    @property
-    def recorder(self) -> Optional[SdnRecorder]:
-        return self._recorder
-
     # ---- lifecycle
-    async def start(self, initial_state: Optional[dict[str, Any]] = None) -> None:
+    async def start(self) -> None:
         if self._receive_task is not None and self._connected:
             return
         try:
@@ -468,44 +446,23 @@ class SdnApi:
             raise SdnTransportError(f"backend open failed: {type(error).__name__}") from None
         self._generation += 1
         self._connected = True
-        self._parser = FrameParser(self._clock, self._config.receive_buffer_bytes,
-                                   self._config.incomplete_frame_expiry_seconds)
-        self._chunk_index = 0
-        if self._recorder is not None and not self._recorder_started:
-            if initial_state is None and self._simulator is not None:
-                initial_state = {name: s["position"] for name, s in self._simulator.snapshot().items()}
-            self._recorder.start(initial_state)
-            self._recorder_started = True
+        self._parser = FrameParser()
         self._receive_task = asyncio.ensure_future(self._receive_loop(self._generation))
         self._emit(SdnLinkEvent("connected", self._generation))
 
-    async def _stop_receiving(self) -> bool:
+    async def close(self) -> None:
         task, self._receive_task = self._receive_task, None
-        clean = True
+        self._connected = False
         if task is not None:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         waiter = self._waiter
         if waiter is not None and not waiter.future.done():
             waiter.future.set_exception(SdnTransportError("SDN link closed"))
-        self._connected = False
-        try:
-            await self._backend.close()
-        except Exception:
-            clean = False
-        return clean
-
-    async def stop(self, terminal_state: Optional[dict[str, Any]] = None) -> Optional[SdnTrace]:
-        terminal = terminal_state
-        if terminal is None and self._simulator is not None:
-            terminal = self._simulator.snapshot()
-        clean = await self._stop_receiving()
-        if self._recorder is not None and self._recorder_started and self._recorder.finished is None:
-            self.trace = self._recorder.finish(terminal, cleanup_ok=clean)
-        return self.trace
+        await self._backend.close()
 
     async def reconnect(self) -> None:
-        await self._stop_receiving()
+        await self.close()
         await self.start()
 
     # ---- event stream
@@ -531,7 +488,7 @@ class SdnApi:
             try:
                 queue.put_nowait(event)
             except asyncio.QueueFull:
-                self.dropped_events += 1
+                continue
 
     def feed_received_data(self, data: bytes) -> list[SdnFrame]:
         return self._parser.feed(data)
@@ -541,39 +498,25 @@ class SdnApi:
         try:
             while True:
                 chunk = await self._backend.read()
-                self._last_activity = self._clock.monotonic()
-                index: Optional[int] = None
-                if self._recorder is not None:
-                    index = self._recorder.record_rx(chunk, generation, self._chunk_index)
-                self._chunk_index += 1
+                self._last_activity = time.monotonic()
                 for frame in self.feed_received_data(chunk):
-                    self._on_frame(frame, index)
+                    self._on_frame(frame)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             self._handle_disconnect(generation, error)
 
-    def _on_frame(self, frame: SdnFrame, event_index: Optional[int]) -> None:
+    def _on_frame(self, frame: SdnFrame) -> None:
         self._frame_seq += 1
         sequence = self._frame_seq
         waiter = self._waiter
         matched = (waiter is not None and not waiter.future.done() and frame.command == waiter.expected
                    and frame.source_address == waiter.address)
-        feedback: Optional[MotorFeedback] = None
         try:
             feedback = decode_feedback(frame, source="query" if matched else "unsolicited",
                                        connection_generation=self._generation, frame_sequence=sequence)
         except SdnFrameError:
-            self.invalid_replies += 1
-        if self._recorder is not None and event_index is not None:
-            note: dict[str, Any] = {"command": frame.command_name or f"0x{frame.command:02X}",
-                                    "source": frame.source_address, "destination": frame.destination_address,
-                                    "payload": frame.payload.hex()}
-            if feedback is not None:
-                note["feedback"] = feedback.model_dump(mode="json", exclude_none=True,
-                                                       include={"kind", "position_percent", "motor_status",
-                                                                "direction", "command_source", "cause_code"})
-            self._recorder.annotate(event_index, note)
+            feedback = None
         self._emit(SdnFrameEvent(frame))
         if feedback is None:
             return
@@ -618,14 +561,12 @@ class SdnApi:
             raise SdnTransportError("SDN link is not connected")
 
     async def _transmit(self, frame: bytes, guard: Optional[Callable[[], bool]] = None) -> bool:
-        wait = self._last_activity + self._min_interval - self._clock.monotonic()
+        wait = self._last_activity + self._min_interval - time.monotonic()
         if wait > 0:
-            await self._clock.sleep(wait)
+            await asyncio.sleep(wait)
         self._require_connected()
         if guard is not None and not guard():
             return False
-        if self._recorder is not None:
-            self._recorder.record_tx(frame, self._generation)
         try:
             await self._backend.write(frame)
         except Exception as error:
@@ -633,14 +574,14 @@ class SdnApi:
             if isinstance(error, SdnTransportError):
                 raise
             raise SdnTransportError(f"backend write failed: {type(error).__name__}") from None
-        self._last_activity = self._clock.monotonic()
+        self._last_activity = time.monotonic()
         return True
 
     async def send(self, request: MovementRequest, guard: Optional[Callable[[], bool]] = None,
                    on_sent: Optional[Callable[[], None]] = None) -> bool:
         """Write the request's frames. `guard` is rechecked on the bus right before each write (False vetoes
         remaining writes); `on_sent` runs synchronously after each completed write. Returns True if any frame was written."""
-        frames = encode_requests(request, self._controller)
+        frames = encode_requests(request)
         self._require_connected()
         await self._acquire_bus(PRIORITY_CONTROL)
         sent = False
@@ -655,23 +596,23 @@ class SdnApi:
             self._release_bus()
         return sent
 
-    async def _query(self, command: Command, expected: Command, address: int, timeout: float) -> MotorFeedback:
-        frame = build_query(command, address, self._controller)
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-            raise SdnValidationError("timeout must be positive")
+    async def _query(self, command: Command, expected: Command, address: int | str, timeout: float) -> MotorFeedback:
+        motor = _query_motor_address(address)
+        frame = build_query(command, motor)
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < math.inf:
+            raise SdnValidationError("timeout must be positive and finite")
         self._require_connected()
         await self._acquire_bus(PRIORITY_QUERY)
         try:
             future: asyncio.Future[MotorFeedback] = asyncio.get_running_loop().create_future()
-            self._waiter = _Waiter(int(expected), address, future)  # registered before the write
+            self._waiter = _Waiter(int(expected), motor, future)  # registered before the write
             try:
                 await self._transmit(frame)
                 try:
-                    return await self._clock.wait_for(future, timeout)
+                    return await asyncio.wait_for(future, timeout)
                 except asyncio.TimeoutError:
-                    self.timeouts += 1
-                    await self._clock.sleep(self._min_interval)  # quiesce before the next query
-                    raise SdnTimeoutError(f"no reply from motor 0x{address:06X}") from None
+                    await asyncio.sleep(self._min_interval)  # quiesce before the next query
+                    raise SdnTimeoutError(f"no reply from motor 0x{motor:06X}") from None
             finally:
                 self._waiter = None
                 if not future.done():
@@ -679,8 +620,8 @@ class SdnApi:
         finally:
             self._release_bus()
 
-    async def get_position(self, address: int, timeout: float) -> MotorFeedback:
+    async def get_position(self, address: int | str, timeout: float) -> MotorFeedback:
         return await self._query(Command.GET_MOTOR_POSITION, Command.POST_MOTOR_POSITION, address, timeout)
 
-    async def get_status(self, address: int, timeout: float) -> MotorFeedback:
+    async def get_status(self, address: int | str, timeout: float) -> MotorFeedback:
         return await self._query(Command.GET_MOTOR_STATUS, Command.POST_MOTOR_STATUS, address, timeout)

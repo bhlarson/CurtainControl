@@ -18,10 +18,9 @@ from typing import Any, Literal, Optional
 from pydantic import (BaseModel, ConfigDict, Field, field_serializer, field_validator,
                       model_validator)
 
-from clock import Clock, SystemClock
 from .config import (GroupConfig, MotorConfig, SimScenario, SimulationConfig, atomic_write_text,
                     config_fingerprint)
-from models import SdnTransportError
+from .sdn_support import Clock, SdnTransportError, SystemClock
 
 TRACE_SCHEMA_VERSION = 1
 SOFTWARE_VERSION = "curtaincontrol-0.1"

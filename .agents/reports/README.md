@@ -16,3 +16,8 @@ Keep one report per qualifying task using the [PACR persistence rules](../method
 | 2026-12-29 | Clarify SdnApi communication directions | sdnapi | Short | Documentation checks passed | Pending | [Report](sdnapi/20261229T185945Z-interface-directions/report.md) | Uncommitted |
 | 2026-12-29 | Specify SdnApi functions and wire framing | sdnapi | Short | Documentation checks passed; live behavior not tested | Pending | [Report](sdnapi/20261229T203749Z-functions-and-wire-framing/report.md) | Uncommitted |
 | 2026-12-29 | Specify SdnApi address input formats | sdnapi | Short | Documentation checks passed | Pending | [Report](sdnapi/20261229T212741Z-address-input-formats/report.md) | Uncommitted |
+| 2026-12-29 | Implement Sunroom SE1 read-only SDN path | sdnapi | Short | Isolated tests passed; live rig not run | Pending | [Report](sdnapi/20261229T215204Z-sunroom-read-only-query/report.md) | Uncommitted |
+| 2026-12-29 | Make SdnApi a real ser2net client | sdnapi | Short | Isolated tests passed; live rig not run | Pending | [Report](sdnapi/20261229T222552Z-real-ser2net-constructor/report.md) | Uncommitted |
+| 2026-12-29 | Switch SDN query tests to a live rig | sdnapi | Short | Non-live suite passed; live test skipped | Pending | [Report](sdnapi/20261229T223749Z-live-query-test/report.md) | Uncommitted |
+| 2026-12-29 | Limit SdnApi construction to the gateway endpoint | sdnapi | Short | Non-live suite passed; live test skipped | Pending | [Report](sdnapi/20261229T225535Z-endpoint-only-constructor/report.md) | Uncommitted |
+| 2026-12-29 | Remove SdnApi error counters | sdnapi | Short | Non-live suite passed; live test skipped | Pending | [Report](sdnapi/20261229T225828Z-remove-error-counters/report.md) | Uncommitted |
