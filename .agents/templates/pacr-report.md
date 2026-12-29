@@ -2,7 +2,7 @@
 
 # PACR report template
 
-Use the form selected by [AGENTS.md](../../AGENTS.md#pacr-report-format), following the [PACR reporting rules](../methods/pacr.md#reporting). Replace placeholders; omit inapplicable optional details. These are output structures, not additional workflow steps.
+Use the form selected by the [project reporting defaults](../../HUMANS.md#project-defaults), following the [PACR reporting rules](../methods/pacr.md#reporting). Replace placeholders; omit inapplicable optional details. These are output structures, not additional workflow steps.
 
 ## Short form (default)
 

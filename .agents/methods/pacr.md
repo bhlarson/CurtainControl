@@ -1,10 +1,10 @@
 **Owner:** Unassigned; requires explicit assignment.
 
-# Optional program generation method: PACR
+# Program generation method: PACR
 
 ## Activation and scope
 
-PACR means Plan, Act, Critique, Revise. It is one optional method for building, modifying, or evaluating code with either VS Code Copilot or Codex. Resolve activation and developer defaults through [AGENTS.md](../../AGENTS.md#selection-and-scope) and the [per-task Git-identity lookup](../../HUMANS.md#resolving-the-active-user-and-defaults). Mentioning PACR in background documentation does not activate it.
+PACR means Plan, Act, Critique, Revise. It is the default code-generation method for CurtainControl with either VS Code Copilot or Codex. Follow the [repository instructions](../../AGENTS.md#code-generation-methods), [project defaults](../../HUMANS.md#project-defaults), and [developer lookup](../../HUMANS.md#resolving-the-active-user-and-defaults). An explicit compatible task instruction can select another method.
 
 Examples of build requests:
 
@@ -12,21 +12,21 @@ Examples of build requests:
 - "Implement the approved map adapter using PACR, maximum 4 iterations."
 - "Evaluate the current implementation using one PACR iteration; do not modify code."
 
-These are natural-language instructions, not new CLI commands. When PACR is not selected by a task instruction or matching user default, follow the resolved method in [AGENTS.md](../../AGENTS.md#code-generation-methods); ordinary SDD planning, testing, and validation remain required, but PACR iterations and reports do not.
+These are natural-language instructions, not new CLI commands. When a compatible task instruction selects another method, follow that method; ordinary planning, testing, and validation still apply, but PACR iterations and reports do not.
 
 Use accepted specifications and contracts as the behavioral authority. Follow the [milestone/task assignment and lifecycle](../../docs/development.md); each cycle operates on one selected, assigned, authorized work item. PACR does not authorize scope expansion, requirement weakening, unapproved boundary changes, or implementation in a design-only task. An explicit request can authorize its matching task, but completing the loop is not human acceptance.
 
 ## Start here
 
 1. Resolve the developer, selected method, and iteration budget using the linked defaults procedure.
-2. Resolve the [active milestone/task](../../HUMANS.md#active-milestonetask); confirm its scope, authoritative specification/contract baseline, acceptance checks, and required approvals. Before enhancements, consult the [report index](../reports/README.md) and search the affected modules' report directories for relevant decisions and limitations; historical reports are not requirements.
-3. Resolve short or full output using the [AGENTS.md reporting flag](../../AGENTS.md#pacr-report-format). Select the report destination using [Reporting](#reporting).
+2. Resolve the explicitly requested work item before consulting the [active milestone/task](../../HUMANS.md#active-milestonetask). Confirm its scope, authoritative specification/contract baseline, acceptance checks, and required approvals. Before enhancements, consult the [report index](../reports/README.md) and search the affected modules' report directories for relevant decisions and limitations; historical reports are not requirements.
+3. Resolve short or full output using the [project reporting defaults](../../HUMANS.md#project-defaults). Select the report destination using [Reporting](#reporting).
 4. State those selections in the opening task plan, then follow the cycle below using the [report template](../templates/pacr-report.md).
 5. Validate, record artifacts and material decisions, and stop according to the budget. Report verbosity never changes the work or checks required.
 
 ## Iteration budget
 
-Use an explicit current-task budget first, otherwise the matching user's PACR budget from [HUMANS.md](../../HUMANS.md#user-defaults), otherwise the no-count budget below.
+Use an explicit current-task budget first, otherwise any matching developer budget recorded in the [project defaults](../../HUMANS.md#project-defaults), otherwise the no-count budget below.
 
 | Request | Interpretation |
 | --- | --- |
@@ -92,7 +92,7 @@ Self-critique supplements executable evidence; it is not independent proof of co
 
 ## Reporting
 
-Use the [short/full report template](../templates/pacr-report.md). The [AGENTS.md flag](../../AGENTS.md#pacr-report-format) is the single source for format selection and precedence.
+Use the [short/full report template](../templates/pacr-report.md) and the [project reporting defaults](../../HUMANS.md#project-defaults) for format selection.
 
 | Form | When to report | Content |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ For new tasks, use:
 .agents/reports/<module>/<UTC-timestamp>-<task-slug>/evidence/
 ```
 
-- Use the canonical module name from [HUMANS.md](../../HUMANS.md#module-assignments), such as `image_provider`, `ui`, or `maps`. Use `_shared` for repository-wide or genuinely cross-module changes, list all affected modules, and link from their relevant task records rather than duplicating the report.
+- Use the canonical name from the [module and specification index](../../curtain_control_spec.md#module-and-specification-index) to name the module directory, such as `sdnapi` or `sdnsim`. Use `_shared` for repository-wide or genuinely cross-module changes, list all affected modules, and link from their relevant task records rather than duplicating the report.
 - Timestamp the task directory at creation in UTC using `YYYYMMDDTHHMMSSZ`; use a concise lowercase kebab-case task slug. For example: `.agents/reports/image_provider/20261119T164608Z-add-source-adapter/report.md`. If the directory already belongs to a different task, choose a distinct task slug; never overwrite it.
 - Create one report per distinct change task, not per prompt, source file, or PACR iteration. Continue the same report when resuming unfinished work, including a designated report at a legacy path. A later enhancement or corrective change gets a new directory and links its predecessor. Do not rename historical reports solely to adopt this convention.
 - All iterations update the task's report. Short form records final results; full form appends each completed cycle. Create the report and its index row at task start, mark them in progress, and update them at completion or an early stop. Create `evidence/` only when there is supporting evidence to retain.

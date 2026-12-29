@@ -6,7 +6,9 @@ This register records project defaults, human assignments, and active-work point
 
 ## Project defaults
 
-Use PACR for authorized implementation of the existing milestone plan, as specified by the [program generation process](docs/curtain-control-requirements.md#program-generation-process). Use SPIV for other work unless the request or approved work item specifies a compatible method. A task-level choice does not silently override an existing milestone requirement. No per-developer method or iteration-budget overrides are recorded.
+Use [PACR (Plan, Act, Critique, Revise)](.agents/methods/pacr.md) as the default code-generation method, including for authorized implementation under the [milestone program generation process](docs/curtain-control-requirements.md#program-generation-process). An explicit task instruction may select a different method only if it is compatible with the work item's requirements. No per-developer method or iteration-budget overrides are recorded.
+
+Document code-generation work using the [PACR report template](.agents/templates/pacr-report.md). Use the short form by default and the full form when `-full_report` is requested. Follow the [PACR reporting rules](.agents/methods/pacr.md#reporting) for when to persist a report and where to put it.
 
 ### Resolving the active user and defaults
 
