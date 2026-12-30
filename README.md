@@ -124,6 +124,8 @@ Check TCP reachability from Windows PowerShell:
    } else {
       'RX: no bytes received'
    }
+
+   
    ```
 
    The expected `POST_MOTOR_POSITION` reply starts with wire byte `F2`. For a valid result, compare the complete reply, motor address, and checksum with the approved fixture or independent bus evidence; a timeout, partial frame, or echoed request is not a pass. This manual probe does not replace the production backend and on-wire checks required for [SI06](docs/Ser2netSpec.md#use).

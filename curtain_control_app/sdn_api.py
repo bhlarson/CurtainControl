@@ -47,6 +47,8 @@ class Command(IntEnum):
 class MoveType(IntEnum):
     DOWN_LIMIT = 0x00
     UP_LIMIT = 0x01
+    IP = 0x02
+    PULSES = 0x03
     PERCENT = 0x04
 
 
@@ -170,12 +172,19 @@ def _decode_fields(raw: bytes) -> dict:
     checksum = (raw[size - 2] << 8) | raw[size - 1]
     if sum(raw[: size - 2]) & 0xFFFF != checksum:
         raise SdnFrameError("checksum mismatch")
+    if node_byte == REPLY_NODE_TYPE:
+        # Captured ST30 replies swap the request's two encoded address fields.
+        source = int.from_bytes(raw[3:6], "little") ^ MAX_ADDRESS
+        destination = int.from_bytes(raw[6:9], "big")
+    else:
+        source = int.from_bytes(raw[3:6], "big")
+        destination = int.from_bytes(raw[6:9], "little") ^ MAX_ADDRESS
     return {
         "command": ~raw[0] & 0xFF,
         "ack_requested": bool(length_byte & ACK_MASK),
         "node_type": node_byte,
-        "source_address": int.from_bytes(raw[3:6], "big"),
-        "destination_address": int.from_bytes(bytes(~b & 0xFF for b in raw[6:9]), "little"),
+        "source_address": source,
+        "destination_address": destination,
         "payload": bytes(~b & 0xFF for b in raw[9 : size - 2]),
         "checksum": checksum,
     }
@@ -400,6 +409,7 @@ PRIORITY_CONTROL, PRIORITY_QUERY = 0, 1
 class _Waiter:
     expected: int
     address: int
+    generation: int
     future: "asyncio.Future[MotorFeedback]"
 
 
@@ -511,7 +521,9 @@ class SdnApi:
         sequence = self._frame_seq
         waiter = self._waiter
         matched = (waiter is not None and not waiter.future.done() and frame.command == waiter.expected
-                   and frame.source_address == waiter.address)
+                   and frame.source_address == waiter.address and frame.node_type == REPLY_NODE_TYPE
+                   and frame.destination_address == CONTROLLER_ADDRESS
+                   and waiter.generation == self._generation)
         try:
             feedback = decode_feedback(frame, source="query" if matched else "unsolicited",
                                        connection_generation=self._generation, frame_sequence=sequence)
@@ -560,17 +572,24 @@ class SdnApi:
         if not self._connected:
             raise SdnTransportError("SDN link is not connected")
 
-    async def _transmit(self, frame: bytes, guard: Optional[Callable[[], bool]] = None) -> bool:
-        wait = self._last_activity + self._min_interval - time.monotonic()
-        if wait > 0:
+    async def _wait_for_idle(self, generation: int) -> None:
+        while True:
+            self._require_connected()
+            if generation != self._generation:
+                raise SdnTransportError("SDN connection changed before transmission")
+            wait = self._last_activity + self._min_interval - time.monotonic()
+            if wait <= 0:
+                return
             await asyncio.sleep(wait)
-        self._require_connected()
+
+    async def _transmit(self, frame: bytes, guard: Optional[Callable[[], bool]] = None) -> bool:
         if guard is not None and not guard():
             return False
+        generation = self._generation
         try:
             await self._backend.write(frame)
         except Exception as error:
-            self._handle_disconnect(self._generation, error)
+            self._handle_disconnect(generation, error)
             if isinstance(error, SdnTransportError):
                 raise
             raise SdnTransportError(f"backend write failed: {type(error).__name__}") from None
@@ -583,10 +602,12 @@ class SdnApi:
         remaining writes); `on_sent` runs synchronously after each completed write. Returns True if any frame was written."""
         frames = encode_requests(request)
         self._require_connected()
+        generation = self._generation
         await self._acquire_bus(PRIORITY_CONTROL)
         sent = False
         try:
             for frame in frames:
+                await self._wait_for_idle(generation)
                 if not await self._transmit(frame, guard):
                     break
                 sent = True
@@ -602,10 +623,12 @@ class SdnApi:
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < math.inf:
             raise SdnValidationError("timeout must be positive and finite")
         self._require_connected()
+        generation = self._generation
         await self._acquire_bus(PRIORITY_QUERY)
         try:
+            await self._wait_for_idle(generation)
             future: asyncio.Future[MotorFeedback] = asyncio.get_running_loop().create_future()
-            self._waiter = _Waiter(int(expected), motor, future)  # registered before the write
+            self._waiter = _Waiter(int(expected), motor, generation, future)
             try:
                 await self._transmit(frame)
                 try:
@@ -617,6 +640,8 @@ class SdnApi:
                 self._waiter = None
                 if not future.done():
                     future.cancel()
+                elif not future.cancelled():
+                    future.exception()
         finally:
             self._release_bus()
 

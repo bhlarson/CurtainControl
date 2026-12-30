@@ -1,7 +1,5 @@
 # SdnApi service
 
-**Status:** Target interface proposal. The existing [Milestone 2 contract](curtain-control-requirements.md#milestone-2-sdnapi) still governs implementation scope and acceptance. This document does not enable the proposed methods or authorize device access.
-
 ## Description
 
 The Python class [SdnApi](../curtain_control_app/sdn_api.py) exchanges Somfy SDN requests and reports with the real device network through ser2net. It owns protocol validation, framing, reply matching, and bus scheduling. It does not consume MQTT intents or own desired state, schedules, or protection policy. Simulation and recording are not constructor options or responsibilities of this class.
@@ -24,18 +22,51 @@ When constructing a private SdnApi address type, accept a string with the `0x` p
 | `close()` | `None`; cancel pending requests and close the TCP connection within the backend deadline. This is not a motor stop. |
 | `reconnect()` | `None`; start a new connection generation, mark old observations stale, and do not replay writes. |
 | `capabilities(motor: MotorAddress)` | `DeviceCapabilities`; distinguish configured, verified, and unsupported capabilities without probing the bus. |
-| `ctl(target: ControlTarget, command: SimpleControl)` | `DispatchReceipt`; `OPEN_LIMIT`, `CLOSE_LIMIT`, or `STOP`, with fixed DATA supplied internally. |
-| `move_to_percent(target: ControlTarget, position: PositionPercent)` | `DispatchReceipt`; validated percent using the selected device profile. |
-| `move_to_pulses(target: ControlTarget, position: PulsePosition)` | `DispatchReceipt`; absolute position in pulses. |
-| `move_to_preset(target: ControlTarget, preset: PresetIndex)` | `DispatchReceipt`; move to a stored intermediate position. |
+| `stop(target: ControlTarget)` | `DispatchReceipt`; sends `CTRL_STOP` (`0x02`) with fixed DATA supplied internally. |
+| `move(target: ControlTarget, *, move_type: MoveType = MoveType.PERCENT, value: PresetIndex \| PulsePosition \| PositionPercent \| None = None)` | `DispatchReceipt`; `CTRL_MOVETO` to an absolute destination selected by `move_type`. |
+| `relative_move(target: ControlTarget, *, move_type: RelativeMoveType = RelativeMoveType.PULSES_DOWN, value: PulseDistance \| MoveDuration \| None = None)` | `DispatchReceipt`; `CTRL_MOVEOF` with the action and direction selected by `move_type`. |
 | `move_momentary(target: ControlTarget, direction: Direction, duration: MoveDuration, speed: SpeedSelector)` | `DispatchReceipt`; timed directional movement. |
 | `cancel_adjustment(target: ControlTarget)` | `DispatchReceipt`; profile-specific adjustment cancellation, not ordinary stop. |
-| `step_preset(target: ControlTarget, direction: Direction)` | `DispatchReceipt`; move to the next preset in the specified direction. |
-| `jog_pulses(target: ControlTarget, direction: Direction, distance: PulseDistance)` | `DispatchReceipt`; relative pulse movement. |
-| `jog_timed(target: ControlTarget, direction: Direction, duration: MoveDuration)` | `DispatchReceipt`; relative timed movement. |
-| `wink(motor: MotorAddress)` | `DispatchReceipt`; physical identification movement, not a read-only query. |
+| `wink(motor: MotorAddress)` | `DispatchReceipt`; [`CTRL_WINK` (`0x05`)](#physical-identification-ctrl_wink-0x05) identifies one motor by moving it. |
 
 `DispatchReceipt` reports transmission and, only when implemented and requested, acknowledgment. Neither confirms that motion finished. CurtainController resolves group membership, decides policy, and verifies every motor. Use a native group frame only for a verified group and uniform command; otherwise Controller dispatches individual motor commands. Do not send group queries.
+
+#### Absolute and relative moves
+
+For the base non-tilting ST30 profile, both move commands use four logical DATA bytes: `[function, value_low, value_high, 0x00]`. The unsigned 16-bit value is little-endian; the fourth byte is reserved. The [frame builder](#bit-wise-framing-and-javascript-precedence) inverts each DATA byte on the wire. Validate the value against the selected profile and its capabilities before encoding; do not truncate, round, or clamp unsupported values.
+
+The defaults select a move type, not a position, distance, or duration. Omit `value` only for limit and next-IP moves; SdnApi inserts the wire value `0` for those types. Reject a supplied value for those types and a missing or invalid value for all others before sending any bytes.
+
+**Absolute position: `move()` / `CTRL_MOVETO` (`0x03`).** The command selects a destination, not a distance from the current position. `move(target, value=50)` selects 50 percent.
+
+| Function | `MoveType` | Value or behavior |
+| --- | --- | --- |
+| `0x00` | `DOWN_LIMIT` | Move to the down limit; omit `value`. |
+| `0x01` | `UP_LIMIT` | Move to the up limit; omit `value`. |
+| `0x02` | `IP` | `PresetIndex`: configured IP slot index, not a pulse count. |
+| `0x03` | `PULSES` | `PulsePosition`: absolute pulse count in the device's coordinate system. |
+| `0x04` | `PERCENT` (default) | `PositionPercent`: absolute whole percentage, `0` through `100` inclusive. |
+
+**Relative movement: `relative_move()` / `CTRL_MOVEOF` (`0x04`).** The move type includes direction; the value is not a signed offset. `relative_move(target, value=20)` selects 20 pulses down. Timed variants are distinct from `move_momentary()` (`CTRL_MOVE`, `0x01`).
+
+| Function | `RelativeMoveType` | Value or behavior |
+| --- | --- | --- |
+| `0x00` | `NEXT_IP_DOWN` | Move to the next configured IP down; omit `value`. |
+| `0x01` | `NEXT_IP_UP` | Move to the next configured IP up; omit `value`. |
+| `0x02` | `PULSES_DOWN` (default) | `PulseDistance`: positive pulse distance down. |
+| `0x03` | `PULSES_UP` | `PulseDistance`: positive pulse distance up. |
+| `0x04` | `TIMED_DOWN` | `MoveDuration`: positive duration in 10 ms units, down. |
+| `0x05` | `TIMED_UP` | `MoveDuration`: positive duration in 10 ms units, up. |
+
+These tables document the base function codes; they do not enable new hardware behavior. The [Milestone 2 compatibility matrix](curtain-control-requirements.md#sdn-document-and-javascript-compatibility-matrix) still governs which functions are enabled. Absolute IP and pulse moves and all relative functions require profile-specific verification before use; newer tilt functions are outside this base profile.
+
+#### Physical identification: `CTRL_WINK` (`0x05`)
+
+Sonesse 30 RS485 profile section 4.4.3.5 defines `CTRL_WINK` as a physical motor identification command. `wink(motor)` addresses one motor, not a group or broadcast, and sends an empty DATA field (11 total frame bytes). It is not a read-only probe.
+
+With ACK clear, no immediate reply is expected. An ACK, if requested and supported by the profile, does not verify that the motor moved. A subsequent status report may identify wink as the cause. The [Milestone 2 command table](curtain-control-requirements.md#sdn-protocol) defers this command until the device profile, wire fixture, and authorized hardware movement check are verified.
+
+#### Read queries
 
 | Read signature | Result |
 | --- | --- |
@@ -127,8 +158,8 @@ The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits se
 | `0` | Bits `7:0`: command (`MSG`). | `NOT8(MSG)`. |
 | `1` | Bit `7`: ACK requested; bit `6`: reserved EXT; bits `5:0`: total `L`. These are logical bits before inversion. | `NOT8(L)` for current writes. The JavaScript encoder sets neither flag. For receive validation after inversion use masks `0x80`, `0x40`, and `0x3F` respectively. |
 | `2` | Bits `7:4`: source node type; bits `3:0`: destination node type. Master-to-ST30 logical value is `0x02`. | The JavaScript encoder fixes the logical request value to `0x02`, giving wire `0xFD`. Decode device reply types separately, including logical ST30-to-master `0x20`; do not use the fixed request value for reports. |
-| `3..5` | 24-bit source node address, or group ID for native group control. | Source bits `23:16`, `15:8`, `7:0`, in that order, **not inverted**. This overrides the documented least-significant-byte-first, inverted source format. |
-| `6..8` | 24-bit motor destination for a point-to-point request. Native group control uses logical destination `0x000000`. | Apply `NOT8` to destination bits `7:0`, `15:8`, `23:16`, in that order. Group destination is therefore `FF FF FF` on wire; it is not a logical broadcast. |
+| `3..5` | 24-bit source node address, or group ID for native group control. | Requests: most-significant byte first, **not inverted**. Captured ST30 replies (`0x20`): motor source least-significant byte first, with each byte inverted. |
+| `6..8` | 24-bit destination. Native group control requests use logical destination `0x000000`. | Requests: apply `NOT8` to destination bytes in least-significant-byte-first order (`FF FF FF` for a group command, not a broadcast). Captured ST30 replies: controller destination most-significant byte first, **not inverted**. |
 | `9..L-3` | `D` command-specific DATA bytes; absent when `L = 11`. Numeric DATA order is defined by the command. | `NOT8` each DATA byte in order. For example, non-tilting legacy `CTRL_MOVETO` DATA is `[function, value_low, value_high, 0x00]` before inversion. |
 | `L-2`, `L-1` | 16-bit additive checksum. | Sum the actual transmitted bytes at offsets `0..L-3` modulo `65536`, including the unchanged source bytes. Append bits `15:8` then `7:0`, without inversion. |
 
@@ -162,13 +193,13 @@ From PowerShell, only if the fixed source `0x000001` is verified unused on that 
 $env:CURTAINCONTROL_SDN_CONTROLLER = '0x000001'
 $env:CURTAINCONTROL_LIVE_SDN = '1'
 try {
-	python -m pytest tests/test_sdn_queries.py -m hardware -v
+	python -m pytest tests/test_sdn_queries.py -m hardware -v -s
 } finally {
 	Remove-Item Env:CURTAINCONTROL_LIVE_SDN, Env:CURTAINCONTROL_SDN_CONTROLLER
 }
 ```
 
-Once enabled, a connection or query failure fails the test; it never falls back to a fake. This check reads position and status only. It does not cover the separately specified isolated fault cases or substitute for independent on-wire evidence.
+Once enabled, a connection or query failure fails the test; it never falls back to a fake. The default reply timeout is 2 seconds per query, measured after the write; `CURTAINCONTROL_SDN_REPLY_TIMEOUT` can override it with positive finite seconds based on the approved rig's timings. The reported call durations also include bus pacing. This check reads position and status only. The [isolated protocol tests](../tests/test_sdn_protocol.py) cover query framing, matching, and timeout recovery without a device; they do not substitute for independent on-wire evidence.
 
 ## Design
 

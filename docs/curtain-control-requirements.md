@@ -482,6 +482,8 @@ logical:   MSG | ACK/LEN | NODE TYPE | SRC | DEST | DATA
 JS wire:  ~MSG |~ACK/LEN |~NODE TYPE | SRC[MSB..LSB] |~DEST[LSB..MSB] |~DATA | CHECKSUM_BE
 ```
 
+**ST30 reply addresses.** Position and status captures from the ser2net rig use logical node byte `0x20` and swap the two encoded request address fields: the motor source is least-significant-byte first and complemented, and the controller destination is most-significant-byte first and not complemented. Decode these replies by node type; do not change or retry the transmitted JavaScript encoding. See the [SdnApi wire layout](SdnApiSpec.md#bit-wise-framing-and-javascript-precedence).
+
 **Verification against `sdn-protocol.js`.** For the Python migration, JavaScript `SomfyMsg` behavior used by the existing routine open/close and group-movement helpers is controlling when it conflicts with the documents. JavaScript declarations or defective code that are not exercised by those paths are not controlling. The documents define validation, reliable serial transport, response semantics, and future protocol profiles where they agree or JavaScript is silent.
 
 | Concern | Documented protocol | Node implementation | Required Python implementation |

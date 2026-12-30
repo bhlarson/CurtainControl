@@ -21,3 +21,7 @@ Keep one report per qualifying task using the [PACR persistence rules](../method
 | 2026-12-29 | Switch SDN query tests to a live rig | sdnapi | Short | Non-live suite passed; live test skipped | Pending | [Report](sdnapi/20261229T223749Z-live-query-test/report.md) | Uncommitted |
 | 2026-12-29 | Limit SdnApi construction to the gateway endpoint | sdnapi | Short | Non-live suite passed; live test skipped | Pending | [Report](sdnapi/20261229T225535Z-endpoint-only-constructor/report.md) | Uncommitted |
 | 2026-12-29 | Remove SdnApi error counters | sdnapi | Short | Non-live suite passed; live test skipped | Pending | [Report](sdnapi/20261229T225828Z-remove-error-counters/report.md) | Uncommitted |
+| 2026-12-30 | Verify the SdnApi position/status path | sdnapi | Short | Isolated and live read-only tests passed | Pending | [Report](sdnapi/20261230T001743Z-verify-sdnapi-queries/report.md) | Uncommitted |
+| 2026-12-30 | Specify SdnApi absolute and relative moves | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T004611Z-specify-move-functions/report.md) | Uncommitted |
+| 2026-12-30 | Specify SdnApi CTRL_WINK | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T010649Z-specify-ctrl-wink/report.md) | Uncommitted |
+| 2026-12-30 | Consolidate SdnApi move signatures | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T011302Z-consolidate-move-api/report.md) | Uncommitted |
