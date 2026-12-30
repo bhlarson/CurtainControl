@@ -45,23 +45,23 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument(
-        "--move",
-        type=int,
-        default=2000,
-        help="move from 0 to 99 percent of full travel"
-    )
-    
-    parser.add_argument(
         "--address",
         type=str,
         default="192.168.1.89",
         help="ser2net IP address for SDN network"
     )
 
-    parser.add_argument("--move-percent", type=int, choices=range(101), metavar="0..100",
-                        help="dispatch one absolute percentage move")
+    parser.add_argument("--move-percent", "--move", dest="move_percent", type=int,
+                        choices=range(101), metavar="0..100",
+                        help="dispatch one absolute percentage move; omit for read-only operation")
+    parser.add_argument("--confirm-legacy-source-unused", action="store_true", required=True,
+                        help=f"confirm controller source 0x{CONTROLLER_ADDRESS:06X} is unused")
+    parser.add_argument("--confirm-motion", action="store_true",
+                        help="confirm motion preflight for the selected motor and target")
 
     args = parser.parse_args()
+    if args.move_percent is not None and not args.confirm_motion:
+        parser.error("--move-percent requires --confirm-motion")
     if args.d:
         args.debug = args.d
     
@@ -83,10 +83,10 @@ async def main(args: argparse.Namespace) -> int:
             status = await api.get_status(motor, timeout=2.0)
             print(f"Initial Position: {position.position_percent}%, Status: {status.motor_status}")
 
-            if args.move is not None:
+            if args.move_percent is not None:
                 if status.motor_status != "stopped":
                     raise SdnValidationError(f"motion requires stopped status; motor reports {status.motor_status}")
-                receipt = await api.move(motor, value=args.move, timeout=5.0)
+                receipt = await api.move(motor, value=args.move_percent)
                 print(f"Sent {receipt.command.name} to 0x{receipt.motor:06X}; movement not verified")
         finally:
             await api.close()

@@ -104,13 +104,32 @@ async def test_invalid_and_deferred_moves_write_nothing():
             await asyncio.wait_for(reader.read(1), 0.05)
 
 
-@pytest.mark.parametrize("status_report, expected_exit, expected_tx", [
-    (STATUS_REPORT, 1, b""),
-    (bytes.fromhex("F0 F0 DF 91 86 F9 00 00 01 FF 00 FF FF 07 CD"), 0,
+@pytest.mark.asyncio
+async def test_wink_sends_one_addressed_frame_with_no_data():
+    async with open_query_peer() as (api, reader, _):
+        for address in (0, 1, "0xFFFFFF"):
+            with pytest.raises(SdnValidationError):
+                await api.wink(address)
+        receipt = await api.wink("0x067944")
+        assert await asyncio.wait_for(reader.readexactly(11), 1.0) == bytes.fromhex(
+            "FA F4 FD 00 00 01 BB 86 F9 05 26"
+        )
+        assert (receipt.motor, receipt.command, receipt.connection_generation) == (
+            0x067944, Command.CTRL_WINK, api.connection_generation,
+        )
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(reader.read(1), 0.05)
+
+
+@pytest.mark.parametrize("status_report, move_args, expected_exit, expected_tx", [
+    (STATUS_REPORT, (), 0, b""),
+    (STATUS_REPORT, ("--confirm-motion", "--move-percent", "33"), 1, b""),
+    (bytes.fromhex("F0 F0 DF 91 86 F9 00 00 01 FF 00 FF FF 07 CD"),
+     ("--confirm-motion", "--move-percent", "33"), 0,
      bytes.fromhex("FC F0 FD 00 00 01 91 86 F9 FB DE FF FF 08 D1")),
 ])
 @pytest.mark.asyncio
-async def test_cli_motion_requires_stopped_feedback(status_report, expected_exit, expected_tx):
+async def test_cli_is_read_only_unless_approved_and_stopped(status_report, move_args, expected_exit, expected_tx):
     transmitted = asyncio.get_running_loop().create_future()
 
     async def peer(reader, writer):
@@ -128,7 +147,7 @@ async def test_cli_motion_requires_stopped_feedback(status_report, expected_exit
         child = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "scripts.sdn_api", "--address", "127.0.0.1", "--port",
             str(server.sockets[0].getsockname()[1]), "--confirm-legacy-source-unused",
-            "--confirm-motion", "--move-percent", "33",
+            *move_args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
         try:

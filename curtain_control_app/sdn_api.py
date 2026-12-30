@@ -23,7 +23,7 @@ MSG_OVERHEAD = 11
 MAX_FRAME_LENGTH = 32
 MAX_DATA_LENGTH = MAX_FRAME_LENGTH - MSG_OVERHEAD
 MAX_ADDRESS = 0xFFFFFF
-CONTROLLER_ADDRESS = 0x000001
+CONTROLLER_ADDRESS = 0x000002
 ACK_MASK, EXT_MASK, LEN_MASK = 0x80, 0x40, 0x3F  # assumption recorded in implementation report
 REQUEST_NODE_TYPE = 0x02  # JavaScript ST30 device byte (master -> ST30)
 REPLY_NODE_TYPE = 0x20  # ST30 -> master (high nibble source type)
@@ -670,6 +670,10 @@ class SdnApi:
 
     async def stop(self, target: int | str) -> DispatchReceipt:
         return await self._dispatch_motor(_motor_address(target), Command.CTRL_STOP, STOP_DATA)
+
+    async def wink(self, motor: int | str) -> DispatchReceipt:
+        """Dispatch physical identification for one approved ST30 motor."""
+        return await self._dispatch_motor(_motor_address(motor), Command.CTRL_WINK, b"")
 
     async def _query(self, command: Command, expected: Command, address: int | str, timeout: float) -> MotorFeedback:
         motor = _motor_address(address)
