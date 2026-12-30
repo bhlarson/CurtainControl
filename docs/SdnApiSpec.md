@@ -60,6 +60,8 @@ The defaults select a move type, not a position, distance, or duration. Omit `va
 
 These tables document the base function codes; they do not enable new hardware behavior. The [Milestone 2 compatibility matrix](curtain-control-requirements.md#sdn-document-and-javascript-compatibility-matrix) still governs which functions are enabled. Absolute IP and pulse moves and all relative functions require profile-specific verification before use; newer tilt functions are outside this base profile.
 
+**Current implementation.** `move()` accepts a single ST30 motor address (`int` or `0x` string) and implements up limit, down limit, and percentage; `stop()` uses the same motor addressing. Their `DispatchReceipt` contains the motor address, command, and connection generation after transmission. Neither method waits for acknowledgment or position feedback. `relative_move()` and the deferred absolute types raise `SdnValidationError` before writing. Native group writes remain on the existing Controller `send()` interface, with its verified-group and capability checks; do not pass a group ID as a motor address.
+
 #### Physical identification: `CTRL_WINK` (`0x05`)
 
 Sonesse 30 RS485 profile section 4.4.3.5 defines `CTRL_WINK` as a physical motor identification command. `wink(motor)` addresses one motor, not a group or broadcast, and sends an empty DATA field (11 total frame bytes). It is not a read-only probe.
@@ -151,6 +153,8 @@ Do not retransmit an observed keypad command already on the bus. DCT-connected b
 
 Use the [Sonesse 30 RS485 profile](../Documents/sonesse-30-rs485_profile.pdf) for device command/DATA definitions and the [system SDN protocol contract](curtain-control-requirements.md#sdn-protocol) for the common header. Where the sources conflict, the byte sequence produced by [JavaScript `SomfyMsg`](../sdn-protocol.js#L176) is authoritative for the legacy compatibility profile. Do not use the legacy receive parser as a format reference. Conflicting command names or IDs without a verified encoder/capture remain disabled rather than inferring a wire action from the name alone.
 
+The the source address of the serial-port controller is [`srcAddr = 0x01`](../sdn-protocol.js#L42). For point-to-point requests, SdnApi uses the same fixed 24-bit SDN source `0x000001`, transmitted as `00 00 01`. This is the controller's bus address, not the ser2net IP address. Native group control uses the group ID in the source field instead.
+
 The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits sent bit 0 first, odd parity, and one stop bit (`1`). UART bit order is separate from the order of bytes in multi-byte fields. A message has no delimiter byte: use the validated length, checksum, and idle/timing requirements. Let `L` be total frame bytes including the checksum and `D` be DATA bytes: `L = 11 + D`, `0 <= D <= 21` in the current contract.
 
 | Zero-based byte offset | Logical bits and fields | JavaScript-compatible wire bytes |
@@ -165,6 +169,32 @@ The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits se
 
 `NOT8(x) = x XOR 0xFF` for an unsigned byte. Example fixture: a no-DATA `GET_MOTOR_POSITION` (`0x0C`), source `0x0000A5`, destination `0x065F07`, produces `F3 F4 FD 00 00 A5 F8 A0 F9 06 1A`. This is an offline wire-format example, not authorization to transmit. A strict documented encoding, if later needed, requires a separately selected and verified profile; do not silently switch framing or retry with a different encoding.
 
+#### SomfyMsg Format
+
+This reference encoder assumes validated addresses, a supported command, and at most 21 DATA bytes. It builds request bytes only; it does not open a connection or decode replies. Production validation is in [`sdn_msg()`](../curtain_control_app/sdn_api.py).
+
+```python
+CONTROLLER_ADDRESS = 0x01
+ST30 = 0x02
+
+
+def somfy_msg(src_addr: int, dest_addr: int, cmd: int, msg_data: bytes) -> bytes:
+    frame = bytearray(11 + len(msg_data))
+    frame[0] = cmd ^ 0xFF
+    frame[1] = len(frame) ^ 0xFF
+    frame[2] = ST30 ^ 0xFF
+    frame[3:6] = src_addr.to_bytes(3, "big")
+    frame[6:9] = bytes(byte ^ 0xFF for byte in dest_addr.to_bytes(3, "little"))
+    frame[9:-2] = bytes(byte ^ 0xFF for byte in msg_data)
+    checksum = sum(frame[:-2]) & 0xFFFF
+    frame[-2:] = checksum.to_bytes(2, "big")
+    return bytes(frame)
+
+
+request = somfy_msg(CONTROLLER_ADDRESS, 0x06796E, 0x0C, b"")
+assert request == bytes.fromhex("F3 F4 FD 00 00 01 91 86 F9 04 F5")
+```
+
 ## Use
 
 CurtainController calls SdnApi directly to send approved device commands and consume feedback for operation verification. Validate the private device path with isolated fixtures and retain the protocol and hardware checks under the existing milestones.
@@ -174,6 +204,8 @@ from curtain_control_app.sdn_api import SdnApi
 
 sdn = SdnApi(gateway_host, gateway_port)
 ```
+
+The [SDN command-line script](../scripts/sdn_api.py) reads position and status by default. On a separately approved motion rig, `--move-percent` with `--confirm-motion` sends one absolute percentage command only if the motor reports `stopped`. The script reports transmission, not movement completion. Both modes require `--confirm-legacy-source-unused`. Use `python -m scripts.sdn_api --help` to inspect the options without opening a connection.
 
 The [read-only example](../examples/sdn_read_only.py) queries position and status for [Sunroom SE1](../curtains.yaml#L72), address `0x067944`. Run only on a separately approved read-only rig with exclusive gateway access and verified UART settings. Verify that the fixed SDN source `0x000001` is unused on that rig. The [Basement switch](../curtains.yaml#L207) is listed at that address, so do not run this client on the installed bus while that switch shares the address. For example, on an isolated approved rig at `192.168.1.89:2000`:
 

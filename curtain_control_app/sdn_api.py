@@ -52,6 +52,22 @@ class MoveType(IntEnum):
     PERCENT = 0x04
 
 
+class RelativeMoveType(IntEnum):
+    NEXT_IP_DOWN = 0x00
+    NEXT_IP_UP = 0x01
+    PULSES_DOWN = 0x02
+    PULSES_UP = 0x03
+    TIMED_DOWN = 0x04
+    TIMED_UP = 0x05
+
+
+@dataclass(frozen=True)
+class DispatchReceipt:
+    motor: int
+    command: Command
+    connection_generation: int
+
+
 STATUS_NAMES = {0: "stopped", 1: "running", 2: "blocked", 3: "locked"}
 DIRECTION_NAMES = {0: "down", 1: "up", 0xFF: "unknown"}
 SOURCE_NAMES = {0: "internal", 1: "network", 2: "local_ui"}
@@ -140,21 +156,21 @@ def encode_request(request: MovementRequest, controller_address: int = CONTROLLE
     return frames[0]
 
 
-def _query_motor_address(address: int | str) -> int:
+def _motor_address(address: int | str) -> int:
     if isinstance(address, str):
         if re.fullmatch(r"0x[0-9a-fA-F]{1,6}", address) is None:
             raise SdnValidationError("address must be 0x followed by 1 to 6 hexadecimal digits")
         address = int(address, 16)
     addr = _check_u24(address, "address")
     if addr in (0, MAX_ADDRESS):
-        raise SdnValidationError("a query must address a motor, not zero or broadcast")
+        raise SdnValidationError("a motor address cannot be zero or broadcast")
     return addr
 
 
 def build_query(command: Command, address: int | str, controller_address: int = CONTROLLER_ADDRESS) -> bytes:
     if command not in (Command.GET_MOTOR_POSITION, Command.GET_MOTOR_STATUS):
         raise SdnValidationError("unsupported query")
-    return sdn_msg(controller_address, _query_motor_address(address), command, b"")
+    return sdn_msg(controller_address, _motor_address(address), command, b"")
 
 
 def _decode_fields(raw: bytes) -> dict:
@@ -600,7 +616,10 @@ class SdnApi:
                    on_sent: Optional[Callable[[], None]] = None) -> bool:
         """Write the request's frames. `guard` is rechecked on the bus right before each write (False vetoes
         remaining writes); `on_sent` runs synchronously after each completed write. Returns True if any frame was written."""
-        frames = encode_requests(request)
+        return await self._send_frames(encode_requests(request), guard, on_sent)
+
+    async def _send_frames(self, frames: list[bytes], guard: Optional[Callable[[], bool]] = None,
+                           on_sent: Optional[Callable[[], None]] = None) -> bool:
         self._require_connected()
         generation = self._generation
         await self._acquire_bus(PRIORITY_CONTROL)
@@ -617,8 +636,43 @@ class SdnApi:
             self._release_bus()
         return sent
 
+    async def _dispatch_motor(self, motor: int, command: Command, data: bytes) -> DispatchReceipt:
+        if motor == CONTROLLER_ADDRESS:
+            raise SdnValidationError("controller and motor SDN addresses must differ")
+        generation = self._generation
+        await self._send_frames([sdn_msg(CONTROLLER_ADDRESS, motor, command, data)])
+        return DispatchReceipt(motor, command, generation)
+
+    async def move(self, target: int | str, *, move_type: MoveType = MoveType.PERCENT,
+                   value: int | None = None) -> DispatchReceipt:
+        motor = _motor_address(target)
+        if not isinstance(move_type, MoveType):
+            raise SdnValidationError("move_type must be a MoveType")
+        if move_type == MoveType.PERCENT:
+            if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
+                raise SdnValidationError("percentage move requires a whole percentage in 0..100")
+            data = move_data(move_type, value)
+        elif move_type in (MoveType.DOWN_LIMIT, MoveType.UP_LIMIT):
+            if value is not None:
+                raise SdnValidationError("limit moves do not take a value")
+            data = move_data(move_type)
+        else:
+            raise SdnValidationError(f"{move_type.name} is not enabled for the ST30 profile")
+        return await self._dispatch_motor(motor, Command.CTRL_MOVETO, data)
+
+    async def relative_move(self, target: int | str, *,
+                            move_type: RelativeMoveType = RelativeMoveType.PULSES_DOWN,
+                            value: int | None = None) -> DispatchReceipt:
+        _motor_address(target)
+        if not isinstance(move_type, RelativeMoveType):
+            raise SdnValidationError("move_type must be a RelativeMoveType")
+        raise SdnValidationError(f"{move_type.name} relative moves are not enabled for the ST30 profile")
+
+    async def stop(self, target: int | str) -> DispatchReceipt:
+        return await self._dispatch_motor(_motor_address(target), Command.CTRL_STOP, STOP_DATA)
+
     async def _query(self, command: Command, expected: Command, address: int | str, timeout: float) -> MotorFeedback:
-        motor = _query_motor_address(address)
+        motor = _motor_address(address)
         frame = build_query(command, motor)
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not 0 < timeout < math.inf:
             raise SdnValidationError("timeout must be positive and finite")

@@ -1,11 +1,14 @@
 """Milestone 2 query checks using independent frames and a loopback byte peer."""
 import asyncio
+import sys
 from contextlib import asynccontextmanager, suppress
 
 import pytest
 
 from curtain_control_app.sdn_api import (
     Command,
+    MoveType,
+    RelativeMoveType,
     SdnApi,
     SdnFeedbackEvent,
     SdnTimeoutError,
@@ -53,6 +56,89 @@ async def read_feedback(events):
         event = await asyncio.wait_for(events.get(), 1.0)
         if isinstance(event, SdnFeedbackEvent):
             return event.feedback
+
+
+@pytest.mark.asyncio
+async def test_move_and_stop_write_exact_frames_without_waiting_for_feedback():
+    async with open_query_peer() as (api, reader, _):
+        for move_type, wire in (
+            (None, "FC F0 FD 00 00 01 91 86 F9 FB DE FF FF 08 D1"),
+            (MoveType.UP_LIMIT, "FC F0 FD 00 00 01 91 86 F9 FE FF FF FF 08 F5"),
+            (MoveType.DOWN_LIMIT, "FC F0 FD 00 00 01 91 86 F9 FF FF FF FF 08 F6"),
+        ):
+            if move_type is None:
+                receipt = await api.move("0x6796e", value=33)
+            else:
+                receipt = await api.move(MOTOR, move_type=move_type)
+            expected = bytes.fromhex(wire)
+            assert await asyncio.wait_for(reader.readexactly(len(expected)), 1.0) == expected
+            assert (receipt.motor, receipt.command, receipt.connection_generation) == (
+                MOTOR, Command.CTRL_MOVETO, api.connection_generation,
+            )
+        receipt = await api.stop(MOTOR)
+        assert await asyncio.wait_for(reader.readexactly(12), 1.0) == bytes.fromhex(
+            "FD F3 FD 00 00 01 91 86 F9 FF 05 FD"
+        )
+        assert receipt.command == Command.CTRL_STOP
+
+
+@pytest.mark.asyncio
+async def test_invalid_and_deferred_moves_write_nothing():
+    async with open_query_peer() as (api, reader, _):
+        for value in (None, True, -1, 101):
+            with pytest.raises(SdnValidationError, match="percentage"):
+                await api.move(MOTOR, value=value)
+        with pytest.raises(SdnValidationError, match="do not take a value"):
+            await api.move(MOTOR, move_type=MoveType.UP_LIMIT, value=0)
+        with pytest.raises(SdnValidationError, match="broadcast"):
+            await api.move("0xFFFFFF", value=33)
+        for mode in (MoveType.IP, MoveType.PULSES):
+            with pytest.raises(SdnValidationError, match="not enabled"):
+                await api.move(MOTOR, move_type=mode, value=1)
+        with pytest.raises(SdnValidationError, match="PULSES_DOWN.*not enabled"):
+            await api.relative_move(MOTOR, value=20)
+        for relative_mode in RelativeMoveType:
+            with pytest.raises(SdnValidationError, match="not enabled"):
+                await api.relative_move(MOTOR, move_type=relative_mode)
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(reader.read(1), 0.05)
+
+
+@pytest.mark.parametrize("status_report, expected_exit, expected_tx", [
+    (STATUS_REPORT, 1, b""),
+    (bytes.fromhex("F0 F0 DF 91 86 F9 00 00 01 FF 00 FF FF 07 CD"), 0,
+     bytes.fromhex("FC F0 FD 00 00 01 91 86 F9 FB DE FF FF 08 D1")),
+])
+@pytest.mark.asyncio
+async def test_cli_motion_requires_stopped_feedback(status_report, expected_exit, expected_tx):
+    transmitted = asyncio.get_running_loop().create_future()
+
+    async def peer(reader, writer):
+        try:
+            for reply in (POSITION_REPORT, status_report):
+                await reader.readexactly(11)
+                writer.write(reply)
+                await writer.drain()
+            transmitted.set_result(await reader.read())
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async with await asyncio.start_server(peer, "127.0.0.1", 0) as server:
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "scripts.sdn_api", "--address", "127.0.0.1", "--port",
+            str(server.sockets[0].getsockname()[1]), "--confirm-legacy-source-unused",
+            "--confirm-motion", "--move-percent", "33",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            output, errors = await asyncio.wait_for(child.communicate(), 8.0)
+            assert child.returncode == expected_exit, (output, errors)
+            assert await asyncio.wait_for(transmitted, 1.0) == expected_tx
+        finally:
+            if child.returncode is None:
+                child.kill()
+                await child.wait()
 
 
 @pytest.mark.asyncio

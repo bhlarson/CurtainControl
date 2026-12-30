@@ -25,3 +25,5 @@ Keep one report per qualifying task using the [PACR persistence rules](../method
 | 2026-12-30 | Specify SdnApi absolute and relative moves | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T004611Z-specify-move-functions/report.md) | Uncommitted |
 | 2026-12-30 | Specify SdnApi CTRL_WINK | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T010649Z-specify-ctrl-wink/report.md) | Uncommitted |
 | 2026-12-30 | Consolidate SdnApi move signatures | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T011302Z-consolidate-move-api/report.md) | Uncommitted |
+| 2026-12-30 | Implement the consolidated SdnApi move API | sdnapi | Short | Isolated and live reads passed; motion blocked at preflight | Pending | [Report](sdnapi/20261230T012003Z-implement-move-api/report.md) | Uncommitted |
+| 2026-12-30 | Document the legacy SDN request encoder | sdnapi | Short | Documentation reviewed; no hardware run | Pending | [Report](sdnapi/20261230T021951Z-document-request-encoding/report.md) | Uncommitted |

@@ -1,20 +1,15 @@
 #!/usr/bin/env python3
-"""Document ingestion script for DrawingCheck system.
-
-Ingests documents from S3/local storage, parses them using the
-sci-ai-context-retrieve service, and indexes them into Milvus.
-"""
+"""Read SDN motor feedback and optionally dispatch one approved percentage move."""
 
 import argparse
 import asyncio
-import yaml
 import logging
 import sys
 from pathlib import Path
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from curtain_control_app.sdn_api import CONTROLLER_ADDRESS, Command, SdnApi, build_query 
+from curtain_control_app.sdn_api import CONTROLLER_ADDRESS, SdnApi, SdnError, SdnValidationError
 
 
 logging.basicConfig(
@@ -27,7 +22,7 @@ log = logging.getLogger(__name__)
 def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(
-        description="Ingest documents into DrawingCheck system"
+        description=__doc__
     )
 
     parser.add_argument('-d', action='store_true',help='Wait for debugger attach')   
@@ -48,7 +43,13 @@ def parse_args() -> argparse.Namespace:
         default=2000,
         help="ser2net port for SDN network"
     )
-    
+
+    parser.add_argument(
+        "--move",
+        type=int,
+        default=2000,
+        help="move from 0 to 99 percent of full travel"
+    )
     
     parser.add_argument(
         "--address",
@@ -57,6 +58,9 @@ def parse_args() -> argparse.Namespace:
         help="ser2net IP address for SDN network"
     )
 
+    parser.add_argument("--move-percent", type=int, choices=range(101), metavar="0..100",
+                        help="dispatch one absolute percentage move")
+
     args = parser.parse_args()
     if args.d:
         args.debug = args.d
@@ -64,13 +68,13 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-async def main(args):
+async def main(args: argparse.Namespace) -> int:
     """Main workflow."""
     
     try:
         host = args.address
         port = args.port
-        motor = int(args.device_address, 0)
+        motor = args.device_address
 
         api = SdnApi(host, port)
         await api.start()
@@ -79,16 +83,18 @@ async def main(args):
             status = await api.get_status(motor, timeout=2.0)
             print(f"Initial Position: {position.position_percent}%, Status: {status.motor_status}")
 
-            position = await api.move(motor, 33, timeout=2.0)
-            status = await api.get_status(motor, timeout=2.0)
-            print(f"Position after move: {position.position_percent}%, Status: {status.motor_status}")
+            if args.move is not None:
+                if status.motor_status != "stopped":
+                    raise SdnValidationError(f"motion requires stopped status; motor reports {status.motor_status}")
+                receipt = await api.move(motor, value=args.move, timeout=5.0)
+                print(f"Sent {receipt.command.name} to 0x{receipt.motor:06X}; movement not verified")
         finally:
             await api.close()
         assert not api.connected
      
         return 0
         
-    except Exception as e:
+    except SdnError as e:
         log.error(f"Failed exception: {e}", exc_info=True)
         return 1
 
