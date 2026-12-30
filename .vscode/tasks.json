@@ -1,0 +1,10 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Verify both live Sunroom winks (interactive)",
+			"type": "shell",
+			"command": "$env:CURTAINCONTROL_LIVE_SDN='1'; $env:CURTAINCONTROL_SDN_HOST='192.168.1.89'; $env:CURTAINCONTROL_SDN_PORT='2000'; $env:CURTAINCONTROL_SDN_CONTROLLER='0x000002'; $env:CURTAINCONTROL_SDN_REPLY_TIMEOUT='2'; $env:CURTAINCONTROL_SDN_SAFE_MIN='0'; $env:CURTAINCONTROL_SDN_SAFE_MAX='99'; $env:CURTAINCONTROL_SDN_POSITION_TOLERANCE='33'; $env:CURTAINCONTROL_SDN_WINK_VERIFIED='1'; foreach ($motor in @('067944','067D0E')) { if ((Read-Host ('Watch motor 0x{0}. Type READY to send one wink' -f $motor)) -cne 'READY') { Write-Host 'Cancelled before dispatch'; exit 1 }; $env:CURTAINCONTROL_SDN_MOTION_MOTOR=('0x' + $motor); & (Join-Path $env:LOCALAPPDATA 'Temp\\curtaincontrol-sdn-20261229T215204Z\\Scripts\\python.exe') -m pytest --strict-markers -q -s --tb=short ('tests\\test_sdn_queries.py::test_sunroom_wink[{0}]' -f $motor); if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }"
+		}
+	]
+}

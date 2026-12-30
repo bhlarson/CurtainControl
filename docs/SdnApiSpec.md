@@ -23,8 +23,8 @@ When constructing a private SdnApi address type, accept a string with the `0x` p
 | `reconnect()` | `None`; start a new connection generation, mark old observations stale, and do not replay writes. |
 | `capabilities(motor: MotorAddress)` | `DeviceCapabilities`; distinguish configured, verified, and unsupported capabilities without probing the bus. |
 | `stop(target: ControlTarget)` | `DispatchReceipt`; sends `CTRL_STOP` (`0x02`) with fixed DATA supplied internally. |
-| `move(target: ControlTarget, *, move_type: MoveType = MoveType.PERCENT, value: PresetIndex \| PulsePosition \| PositionPercent \| None = None)` | `DispatchReceipt`; `CTRL_MOVETO` to an absolute destination selected by `move_type`. |
-| `relative_move(target: ControlTarget, *, move_type: RelativeMoveType = RelativeMoveType.PULSES_DOWN, value: PulseDistance \| MoveDuration \| None = None)` | `DispatchReceipt`; `CTRL_MOVEOF` with the action and direction selected by `move_type`. |
+| `move(target: ControlTarget, *, move_type: MoveType = MoveType.PERCENT, value: PresetIndex \| PulsePosition \| PositionPercent \| None = None, verified: VerifiedMove \| None = None)` | `DispatchReceipt`; `CTRL_MOVETO` to an absolute destination selected by `move_type`. IP and pulses require verified move evidence. |
+| `relative_move(target: ControlTarget, *, move_type: RelativeMoveType = RelativeMoveType.PULSES_DOWN, value: PulseDistance \| MoveDuration \| None = None, verified: VerifiedMove \| None = None)` | `DispatchReceipt`; `CTRL_MOVEOF` with the action and direction selected by `move_type`. All relative moves require verified move evidence. |
 | `move_momentary(target: ControlTarget, direction: Direction, duration: MoveDuration, speed: SpeedSelector)` | `DispatchReceipt`; timed directional movement. |
 | `cancel_adjustment(target: ControlTarget)` | `DispatchReceipt`; profile-specific adjustment cancellation, not ordinary stop. |
 | `wink(motor: MotorAddress)` | `DispatchReceipt`; [`CTRL_WINK` (`0x05`)](#physical-identification-ctrl_wink-0x05) identifies one motor by moving it. |
@@ -62,7 +62,9 @@ The defaults select a move type, not a position, distance, or duration. Omit `va
 
 These tables document the base function codes; they do not enable new hardware behavior. The [Milestone 2 compatibility matrix](curtain-control-requirements.md#sdn-document-and-javascript-compatibility-matrix) still governs which functions are enabled. Absolute IP and pulse moves and all relative functions require profile-specific verification before use; newer tilt functions are outside this base profile.
 
-**Current implementation.** `move()` accepts a single ST30 motor address (`int` or `0x` string) and implements up limit, down limit, and percentage; `stop()` uses the same motor addressing. Their `DispatchReceipt` contains the motor address, command, and connection generation after transmission. Neither method waits for acknowledgment or position feedback. `relative_move()` and the deferred absolute types raise `SdnValidationError` before writing. Native group writes remain on the existing Controller `send()` interface, with its verified-group and capability checks; do not pass a group ID as a motor address.
+For the base ST30 encoder, IP indices are `1..16`, absolute pulses fit in `0..65535`, and relative pulse distances and timed values fit in `1..65535`. These are encoding bounds, not safe travel or duration limits. The codec supports all eleven function payloads for isolated verification; the runtime gates below still apply.
+
+**Current implementation.** `move()` and `relative_move()` dispatch all base modes to a single ST30 motor (`int` or `0x` address). For absolute IP/pulses and all relative modes, the caller must supply `VerifiedMove(motor, move_type, value)` only after independently confirming device support and safe travel for that exact request. The motor is the normalized integer address; omit the value for next-IP modes. Missing or mismatched evidence raises `SdnValidationError` before writing. The evidence record is not a hardware check and does not confirm movement. The four existing limit/percentage/stop paths do not require it. Receipts report transmission only. Native group writes remain on the existing Controller `send()` interface; do not pass a group ID as a motor address.
 
 #### Physical identification: `CTRL_WINK` (`0x05`)
 
@@ -175,7 +177,9 @@ The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits se
 
 #### SomfyMsg Format
 
-This reference encoder assumes validated addresses, a supported command, and at most 21 DATA bytes. It builds request bytes only; it does not open a connection or decode replies. Production validation is in [`sdn_msg()`](../curtain_control_app/sdn_api.py).
+SdnApi shall implement `somfy_msg(src_addr, dest_addr, cmd, msg_data) -> bytes` as the single outbound SDN frame encoder. Every supported outbound SDN command, including queries, movement, stop, and wink, shall pass its logical source address, destination address, opcode, and command-specific DATA to this function. Command helpers may validate and assemble logical DATA, but must not build headers, invert bytes, compute checksums, or construct complete frames independently. The TCP backend sends the returned immutable bytes unchanged. Any compatibility entry point must delegate to the same encoder rather than duplicate it.
+
+The production encoder, [`SdnApi.somfy_msg()`](../curtain_control_app/sdn_api.py), validates addresses, the supported opcode, and the DATA type and length before building the frame. It opens no connection and does not decode replies. The existing `sdn_msg()` and `SdnApi.SdnMsg()` entry points delegate to it. The reference below illustrates framing after validation; it is not a second production encoder.
 
 ```python
 CONTROLLER_ADDRESS = 0x02
@@ -208,7 +212,7 @@ from curtain_control_app.sdn_api import SdnApi
 sdn = SdnApi(gateway_host, gateway_port)
 ```
 
-The [SDN command-line script](../scripts/sdn_api.py) reads position and status by default. On a separately approved motion rig, `--move-percent` with `--confirm-motion` requests one absolute percentage command. The script reports transmission, not movement completion. Both modes require `--confirm-legacy-source-unused`. Use `python -m scripts.sdn_api --help` to inspect the options without opening a connection. The existing script still requires `stopped` before dispatch; the revised preflight below has not yet been implemented.
+The [SDN command-line script](../scripts/sdn_api.py) reads position, reads status, wink, and moves motor. 
 
 The [read-only example](../examples/sdn_read_only.py) queries position and status for [Sunroom SE1](../curtains.yaml#L72), address `0x067944`:
 
@@ -250,14 +254,30 @@ Use [Sunroom SE1](../curtains.yaml#L72) (`0x067944`) and [Sunroom SE2](../curtai
 | 4 | `0x067D0E` | Read position; verify a valid, fresh reply from the listed address with a percentage in `0..100`. |
 | 5 | `0x067944` | Send one addressed `CTRL_WINK`; independently observe identification movement by the motor at the listed address. |
 | 6 | `0x067D0E` | Send one addressed `CTRL_WINK`; independently observe identification movement by the motor at the listed address. |
-| 7 | `0x067944` | Read and save the initial position, move to 66%, read and verify position, move back to the saved position, then read and verify final position. Use the listed address throughout. |
+| 7 | `0x067944` | Read and save the initial pulse count, move to the approved absolute pulse target, verify landing, restore the saved pulse count, and verify the final landing. Use the listed address throughout. |
 | 8 | `0x067D0E` | Repeat case 7 using `0x067D0E` throughout. Never use one motor's initial position to restore another motor. |
 
-Run one approved motor at a time with `-m 'hardware and motion'`. Set `CURTAINCONTROL_SDN_MOTION_MOTOR` to its exact address, `CURTAINCONTROL_SDN_SAFE_MIN` and `CURTAINCONTROL_SDN_SAFE_MAX` to the verified travel envelope, and `CURTAINCONTROL_SDN_POSITION_TOLERANCE` to the tolerance in percentage points. If the rig requires a different per-leg deadline, set `CURTAINCONTROL_SDN_TRAVEL_TIMEOUT` to a positive finite number of seconds. Wink also requires `CURTAINCONTROL_SDN_WINK_VERIFIED=1` and an interactive observer (`-s`).
+Run one approved motor at a time with `-m 'hardware and motion'`. Set `CURTAINCONTROL_SDN_MOTION_MOTOR` to its exact address. For move-and-restore, set `CURTAINCONTROL_SDN_PULSE_MIN` and `CURTAINCONTROL_SDN_PULSE_MAX` to the verified pulse envelope and `CURTAINCONTROL_SDN_TARGET_PULSES` to an integer strictly inside it. The test also covers `0x06796E` using that motor's own approved inputs. Set `CURTAINCONTROL_SDN_TRAVEL_TIMEOUT` to a positive finite per-leg deadline based on the actual travel distance if the five-second default is too short. Wink uses the separate percentage envelope (`CURTAINCONTROL_SDN_SAFE_MIN`, `CURTAINCONTROL_SDN_SAFE_MAX`, and `CURTAINCONTROL_SDN_POSITION_TOLERANCE`) and requires `CURTAINCONTROL_SDN_WINK_VERIFIED=1` and an interactive observer (`-s`).
 
 For cases 5 through 8, do not poll motion status or wait for `stopped` before requesting an otherwise approved command. This removes the status check, not the rig preflight: verify that travel is unobstructed, resolve any known fault or lockout before live motion, and do not override device protections. The existing hardware tests still check for `stopped` before dispatch; this specification change does not alter the executable tests.
 
-For cases 7 and 8, if the motor already reads 66%, that run cannot demonstrate a position change. After each move, require fresh addressed position and `stopped` status within the approved deadline and position tolerance. Report a timeout, fault, or uncertain transmission explicitly. Do not send a blind restore command after a fault or loss of feedback; report the last verified position and leave recovery to the operator.
+For pulse move-and-restore, the landing tolerance is the larger of 10 pulses or 2% of the configured pulse span, rounded down to whole pulses. Skip if the initial position is within tolerance of the target or exactly at either configured bound: the former cannot demonstrate the move, and the latter cannot be restored with an interior pulse target. After each move, require fresh addressed pulse feedback and `stopped` status within the approved deadline. Report a timeout, fault, or uncertain transmission explicitly. Do not send a blind restore command after a fault or loss of feedback; report the last verified position and leave recovery to the operator.
+
+#### Live acceptance for each move type
+
+For each approved case on `0x067944` and `0x067D0E`, record fresh initial position feedback (percentage, pulses and preset index when applicable). Compute the expected destination or approved endpoint range before dispatch. Send one command, then verify fresh final position and `stopped` status from the same motor within the approved deadline. Require an observable displacement in the intended direction and agreement within ±5 percentage points of the expected percentage; use the approved pulse tolerance and preset identity checks where applicable. Do not count an already-at-target position, a receipt, or an arbitrary displacement as a pass.
+
+| Move type | Expected final feedback |
+| --- | --- |
+| `DOWN_LIMIT`, `UP_LIMIT` | The respective commissioned limit, starting away from it. |
+| `IP` | The selected programmed preset index and position. |
+| `PULSES` | The requested absolute pulse position. |
+| `PERCENT` | The requested absolute percentage. |
+| `NEXT_IP_DOWN`, `NEXT_IP_UP` | The next programmed preset in the selected direction, starting where such a preset is known to exist. |
+| `PULSES_DOWN`, `PULSES_UP` | The initial pulse position offset by the requested distance in the selected direction, using the motor's verified coordinate convention. |
+| `TIMED_DOWN`, `TIMED_UP` | Displacement in the selected direction and a final position in the profile's pre-established acceptance range for the chosen duration. |
+
+Do not run a case without verified limits, bounds and expected feedback for that motor and move type. Mark it not run until those inputs are available. Existing hardware cases do not yet execute this extended matrix.
 
 ## Design
 

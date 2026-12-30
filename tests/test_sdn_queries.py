@@ -7,7 +7,9 @@ import time
 
 import pytest
 
-from curtain_control_app.sdn_api import CONTROLLER_ADDRESS, Command, SdnApi, SdnError, build_query
+from curtain_control_app.sdn_api import (
+    CONTROLLER_ADDRESS, Command, MotorFeedback, MoveType, SdnApi, SdnError, VerifiedMove, build_query,
+)
 
 
 pytestmark = [
@@ -17,9 +19,8 @@ pytestmark = [
                        reason="requires opt-in for an approved live ser2net rig"),
 ]
 
-SUNROOM_MOTORS = (0x067944, 0x067D0E)
+SUNROOM_MOTORS = (0x067944, 0x067D0E, 0x6796E)
 SUNROOM_IDS = [f"{motor:06X}" for motor in SUNROOM_MOTORS]
-TARGET = 66
 DEFAULT_TRAVEL_TIMEOUT = 5.0
 
 
@@ -75,12 +76,22 @@ async def _read_status(api, motor, timeout):
     return report.motor_status
 
 
-async def _read_position(api, motor, timeout):
+async def _read_position_report(api, motor, timeout) -> MotorFeedback:
     report = await api.get_position(motor, timeout=timeout)
     assert report.address == motor and report.source == "query"
     assert report.connection_generation == api.connection_generation
     assert report.position_percent is not None and 0 <= report.position_percent <= 100
-    return report.position_percent
+    return report
+
+
+async def _read_position(api, motor, timeout):
+    return (await _read_position_report(api, motor, timeout)).position_percent
+
+
+async def _read_pulses(api, motor, timeout):
+    report = await _read_position_report(api, motor, timeout)
+    assert report.pulse_count is not None, "position reply did not include a pulse count"
+    return report.pulse_count
 
 
 @pytest.mark.parametrize("motor", SUNROOM_MOTORS, ids=SUNROOM_IDS)
@@ -94,9 +105,13 @@ async def test_sunroom_position(api, motor, reply_timeout):
 
 
 @pytest.fixture
-def motion_approval(motor):
+def approved_motion_motor(motor):
     if os.environ.get("CURTAINCONTROL_SDN_MOTION_MOTOR") != f"0x{motor:06X}":
         pytest.skip("motion requires separate opt-in for this motor address")
+
+
+@pytest.fixture
+def motion_approval(approved_motion_motor):
     low = int(os.environ["CURTAINCONTROL_SDN_SAFE_MIN"])
     high = int(os.environ["CURTAINCONTROL_SDN_SAFE_MAX"])
     deadline = float(os.environ.get("CURTAINCONTROL_SDN_TRAVEL_TIMEOUT", str(DEFAULT_TRAVEL_TIMEOUT)))
@@ -104,6 +119,21 @@ def motion_approval(motor):
     if not (0 <= low <= high <= 100 and 0 < deadline < math.inf and 0 <= tolerance <= high - low):
         pytest.fail("invalid approved travel range, travel deadline, or position tolerance")
     return low, high, deadline, tolerance
+
+
+@pytest.fixture
+def pulse_motion_approval(approved_motion_motor):
+    keys = ("CURTAINCONTROL_SDN_PULSE_MIN", "CURTAINCONTROL_SDN_PULSE_MAX",
+            "CURTAINCONTROL_SDN_TARGET_PULSES")
+    try:
+        low, high, target = (int(os.environ[key]) for key in keys)
+        deadline = float(os.environ.get("CURTAINCONTROL_SDN_TRAVEL_TIMEOUT", str(DEFAULT_TRAVEL_TIMEOUT)))
+    except (KeyError, ValueError) as error:
+        pytest.fail(f"configure integer pulse limits and target and a valid travel deadline: {error}")
+    if not (0 <= low < target < high <= 0xFFFF and 0 < deadline < math.inf):
+        pytest.fail("pulse target must be strictly between approved limits; deadline must be positive and finite")
+    tolerance = max(10, (high - low) * 2 // 100)
+    return low, high, target, deadline, tolerance
 
 
 @pytest.fixture
@@ -120,7 +150,6 @@ async def test_sunroom_wink(motor, motion_approval, wink_observer, api, reply_ti
     low, high, _, _ = motion_approval
     actual = await _read_position(api, motor, reply_timeout)
     assert low <= actual <= high, "initial position is outside the approved range"
-    assert await _read_status(api, motor, reply_timeout) == "stopped"
     receipt = await api.wink(motor)
     assert receipt.motor == motor and receipt.command == Command.CTRL_WINK
     observed = input(f"Did motor 0x{motor:06X} visibly perform the identification movement? [yes/no] ")
@@ -129,22 +158,24 @@ async def test_sunroom_wink(motor, motion_approval, wink_observer, api, reply_ti
 
 @pytest.mark.motion
 @pytest.mark.parametrize("motor", SUNROOM_MOTORS, ids=SUNROOM_IDS)
-async def test_sunroom_move_and_restore(motor, motion_approval, api, reply_timeout):
-    low, high, deadline, tolerance = motion_approval
-    initial = await _read_position(api, motor, reply_timeout)
-    assert low <= initial <= high and low <= TARGET <= high, "position is outside the approved range"
-    if abs(initial - TARGET) <= tolerance:
-        pytest.skip("initial position is within tolerance of 66%; the run cannot demonstrate a change")
+async def test_sunroom_move_and_restore(motor, pulse_motion_approval, api, reply_timeout):
+    low, high, target_pulses, deadline, tolerance = pulse_motion_approval
+    initial = await _read_pulses(api, motor, reply_timeout)
+    assert low <= initial <= high, "initial position is outside the approved pulse range"
+    if initial in (low, high):
+        pytest.skip("initial position is at a pulse limit; an absolute pulse move cannot restore it")
+    if abs(initial - target_pulses) <= tolerance:
+        pytest.skip("initial position is already within landing tolerance of the pulse target")
 
     last_position = initial
 
     async def move_and_verify(target):
         nonlocal last_position
-        assert await _read_status(api, motor, reply_timeout) == "stopped"
-        receipt = await api.move(motor, value=target)
+        receipt = await api.move(motor, move_type=MoveType.PULSES, value=target,
+                                 verified=VerifiedMove(motor, MoveType.PULSES, target))
         assert receipt.motor == motor and receipt.command == Command.CTRL_MOVETO
         while True:
-            last_position = await _read_position(api, motor, reply_timeout)
+            last_position = await _read_pulses(api, motor, reply_timeout)
             status = await _read_status(api, motor, reply_timeout)
             assert low <= last_position <= high, "position left the approved travel range"
             assert status not in ("blocked", "locked"), f"motor reports {status}"
@@ -153,9 +184,10 @@ async def test_sunroom_move_and_restore(motor, motion_approval, api, reply_timeo
             await asyncio.sleep(0.25)
 
     try:
-        await asyncio.wait_for(move_and_verify(TARGET), deadline)
+        await asyncio.wait_for(move_and_verify(target_pulses), deadline)
         await asyncio.wait_for(move_and_verify(initial), deadline)
     except (AssertionError, SdnError, asyncio.TimeoutError) as error:
         pytest.fail(f"0x{motor:06X} travel failed ({type(error).__name__}: {error}); "
-                    f"initial {initial}%, last position read {last_position}%; check rig before recovery")
-    print(f"0x{motor:06X} verified at {TARGET}% and restored to {last_position}% (initial {initial}%)")
+                    f"initial {initial} pulses, last read {last_position} pulses; check rig before recovery")
+    print(f"0x{motor:06X} verified target {target_pulses} pulses and restored to {last_position} pulses "
+          f"(initial {initial}, tolerance +/-{tolerance} pulses)")

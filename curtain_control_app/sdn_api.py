@@ -67,6 +67,22 @@ class DispatchReceipt:
     connection_generation: int
 
 
+@dataclass(frozen=True)
+class VerifiedMove:
+    """One motor/mode/value reviewed against the device profile and approved travel."""
+
+    motor: int
+    move_type: MoveType | RelativeMoveType
+    value: int | None = None
+
+
+def _require_verified_move(motor: int, move_type: MoveType | RelativeMoveType,
+                           value: int | None, verified: VerifiedMove | None) -> None:
+    if (verified is None or verified.motor != motor or verified.move_type is not move_type
+            or verified.value != value):
+        raise SdnValidationError(f"{move_type.name} is not enabled without a verified move for this motor and value")
+
+
 STATUS_NAMES = {0: "stopped", 1: "running", 2: "blocked", 3: "locked"}
 DIRECTION_NAMES = {0: "down", 1: "up", 0xFF: "unknown"}
 SOURCE_NAMES = {0: "internal", 1: "network", 2: "local_ui"}
@@ -85,38 +101,35 @@ def _check_u24(value: object, name: str) -> int:
 
 def sdn_msg(source_address: int, destination_address: int, command: int,
             message_data: bytes | bytearray | memoryview = b"") -> bytes:
-    """Pure equivalent of JavaScript SomfyMsg; returns one complete immutable frame."""
-    source = _check_u24(source_address, "source_address")
-    destination = _check_u24(destination_address, "destination_address")
-    if isinstance(command, bool) or not isinstance(command, int):
-        raise SdnValidationError("command must be an integer")
-    try:
-        Command(command)
-    except ValueError:
-        raise SdnValidationError("unsupported command identifier") from None
-    if not isinstance(message_data, (bytes, bytearray, memoryview)):
-        raise SdnValidationError("message_data must be bytes-like")
-    data = bytes(message_data)
-    if len(data) > MAX_DATA_LENGTH:
-        raise SdnValidationError("message_data exceeds 21 bytes")
-
-    length = MSG_OVERHEAD + len(data)
-    frame = bytearray(length)
-    frame[0] = ~command & 0xFF
-    frame[1] = ~length & 0xFF
-    frame[2] = ~REQUEST_NODE_TYPE & 0xFF
-    frame[3:6] = source.to_bytes(3, "big")  # JavaScript: MSB first, not complemented
-    frame[6:9] = bytes(~b & 0xFF for b in destination.to_bytes(3, "little"))
-    for index, byte in enumerate(data):
-        frame[9 + index] = ~byte & 0xFF
-    checksum = sum(frame[: length - 2]) & 0xFFFF
-    frame[length - 2] = checksum >> 8
-    frame[length - 1] = checksum & 0xFF
-    return bytes(frame)
+    """Compatibility entry point for the canonical outbound encoder."""
+    return SdnApi.somfy_msg(source_address, destination_address, command, message_data)
 
 
-def move_data(move: MoveType, value: int = 0) -> bytes:
+def move_data(move: MoveType | RelativeMoveType, value: int = 0) -> bytes:
     return bytes((int(move), value & 0xFF, (value >> 8) & 0xFF, 0))
+
+
+def _encode_move_data(move_type: MoveType | RelativeMoveType, value: int | None) -> bytes:
+    if isinstance(move_type, MoveType):
+        if move_type in (MoveType.DOWN_LIMIT, MoveType.UP_LIMIT):
+            if value is not None:
+                raise SdnValidationError("limit moves do not take a value")
+            return move_data(move_type)
+        if move_type == MoveType.PERCENT:
+            low, high, label = 0, 100, "percentage"
+        elif move_type == MoveType.IP:
+            low, high, label = 1, 16, "preset index"
+        else:
+            low, high, label = 0, 0xFFFF, "absolute pulse position"
+    elif move_type in (RelativeMoveType.NEXT_IP_DOWN, RelativeMoveType.NEXT_IP_UP):
+        if value is not None:
+            raise SdnValidationError("next-IP moves do not take a value")
+        return move_data(move_type)
+    else:
+        low, high, label = 1, 0xFFFF, "relative move value"
+    if type(value) is not int or not low <= value <= high:
+        raise SdnValidationError(f"{label} must be an integer in {low}..{high}")
+    return move_data(move_type, value)
 
 
 STOP_DATA = b"\x00"
@@ -144,8 +157,8 @@ def encode_requests(request: MovementRequest, controller_address: int = CONTROLL
     if request.group_address is not None:
         if not caps.group_command:
             raise SdnValidationError("group command is not supported")
-        return [sdn_msg(request.group_address, 0, command, data)]
-    return [sdn_msg(controller_address, member.address, command, data) for member in request.members]
+        return [SdnApi.somfy_msg(request.group_address, 0, command, data)]
+    return [SdnApi.somfy_msg(controller_address, member.address, command, data) for member in request.members]
 
 
 def encode_request(request: MovementRequest, controller_address: int = CONTROLLER_ADDRESS) -> bytes:
@@ -169,7 +182,7 @@ def _motor_address(address: int | str) -> int:
 def build_query(command: Command, address: int | str, controller_address: int = CONTROLLER_ADDRESS) -> bytes:
     if command not in (Command.GET_MOTOR_POSITION, Command.GET_MOTOR_STATUS):
         raise SdnValidationError("unsupported query")
-    return sdn_msg(controller_address, _motor_address(address), command, b"")
+    return SdnApi.somfy_msg(controller_address, _motor_address(address), command, b"")
 
 
 def _decode_fields(raw: bytes) -> dict:
@@ -436,6 +449,38 @@ class SdnApi:
     decode_frame = staticmethod(decode_frame)
     encode_request = staticmethod(encode_request)
 
+    @staticmethod
+    def somfy_msg(src_addr: int, dest_addr: int, cmd: int,
+                  msg_data: bytes | bytearray | memoryview = b"") -> bytes:
+        """Encode one validated request in the JavaScript SomfyMsg wire format."""
+        source = _check_u24(src_addr, "source_address")
+        destination = _check_u24(dest_addr, "destination_address")
+        if isinstance(cmd, bool) or not isinstance(cmd, int):
+            raise SdnValidationError("command must be an integer")
+        try:
+            Command(cmd)
+        except ValueError:
+            raise SdnValidationError("unsupported command identifier") from None
+        if not isinstance(msg_data, (bytes, bytearray, memoryview)):
+            raise SdnValidationError("message_data must be bytes-like")
+        data = bytes(msg_data)
+        if len(data) > MAX_DATA_LENGTH:
+            raise SdnValidationError("message_data exceeds 21 bytes")
+
+        length = MSG_OVERHEAD + len(data)
+        frame = bytearray(length)
+        frame[0] = ~cmd & 0xFF
+        frame[1] = ~length & 0xFF
+        frame[2] = ~REQUEST_NODE_TYPE & 0xFF
+        frame[3:6] = source.to_bytes(3, "big")  # JavaScript: MSB first, not complemented
+        frame[6:9] = bytes(~b & 0xFF for b in destination.to_bytes(3, "little"))
+        for index, byte in enumerate(data):
+            frame[9 + index] = ~byte & 0xFF
+        checksum = sum(frame[: length - 2]) & 0xFFFF
+        frame[length - 2] = checksum >> 8
+        frame[length - 1] = checksum & 0xFF
+        return bytes(frame)
+
     def __init__(self, address: str = "192.168.1.89", port: int = 2000) -> None:
         self._backend = TcpByteBackend(address, port)
         self._min_interval = 0.1
@@ -639,33 +684,27 @@ class SdnApi:
         if motor == CONTROLLER_ADDRESS:
             raise SdnValidationError("controller and motor SDN addresses must differ")
         generation = self._generation
-        await self._send_frames([sdn_msg(CONTROLLER_ADDRESS, motor, command, data)])
+        await self._send_frames([SdnApi.somfy_msg(CONTROLLER_ADDRESS, motor, command, data)])
         return DispatchReceipt(motor, command, generation)
 
     async def move(self, target: int | str, *, move_type: MoveType = MoveType.PERCENT,
-                   value: int | None = None) -> DispatchReceipt:
+                   value: int | None = None, verified: VerifiedMove | None = None) -> DispatchReceipt:
         motor = _motor_address(target)
         if not isinstance(move_type, MoveType):
             raise SdnValidationError("move_type must be a MoveType")
-        if move_type == MoveType.PERCENT:
-            if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 100:
-                raise SdnValidationError("percentage move requires a whole percentage in 0..100")
-            data = move_data(move_type, value)
-        elif move_type in (MoveType.DOWN_LIMIT, MoveType.UP_LIMIT):
-            if value is not None:
-                raise SdnValidationError("limit moves do not take a value")
-            data = move_data(move_type)
-        else:
-            raise SdnValidationError(f"{move_type.name} is not enabled for the ST30 profile")
+        data = _encode_move_data(move_type, value)
+
         return await self._dispatch_motor(motor, Command.CTRL_MOVETO, data)
 
     async def relative_move(self, target: int | str, *,
                             move_type: RelativeMoveType = RelativeMoveType.PULSES_DOWN,
-                            value: int | None = None) -> DispatchReceipt:
-        _motor_address(target)
+                            value: int | None = None, verified: VerifiedMove | None = None) -> DispatchReceipt:
+        motor = _motor_address(target)
         if not isinstance(move_type, RelativeMoveType):
             raise SdnValidationError("move_type must be a RelativeMoveType")
-        raise SdnValidationError(f"{move_type.name} relative moves are not enabled for the ST30 profile")
+        data = _encode_move_data(move_type, value)
+
+        return await self._dispatch_motor(motor, Command.CTRL_MOVEOF, data)
 
     async def stop(self, target: int | str) -> DispatchReceipt:
         return await self._dispatch_motor(_motor_address(target), Command.CTRL_STOP, STOP_DATA)

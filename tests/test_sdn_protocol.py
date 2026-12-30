@@ -15,7 +15,10 @@ from curtain_control_app.sdn_api import (
     SdnTimeoutError,
     SdnTransportError,
     SdnValidationError,
+    VerifiedMove,
     build_query,
+    sdn_msg,
+    _encode_move_data,
 )
 
 
@@ -28,10 +31,48 @@ UNSUPPORTED_NODE_FRAME = bytes.fromhex("CC F4 EE 00 00 02 91 86 F9 04 C0")
 STATUS_REPORT = bytes.fromhex("F0 F0 DF 91 86 F9 00 00 01 FD 00 FF FF 07 CB")
 
 
+@pytest.mark.parametrize(("mode", "value", "payload"), [
+    (MoveType.DOWN_LIMIT, None, "00 00 00 00"),
+    (MoveType.UP_LIMIT, None, "01 00 00 00"),
+    (MoveType.IP, 16, "02 10 00 00"),
+    (MoveType.PULSES, 0x1234, "03 34 12 00"),
+    (MoveType.PERCENT, 66, "04 42 00 00"),
+    (RelativeMoveType.NEXT_IP_DOWN, None, "00 00 00 00"),
+    (RelativeMoveType.NEXT_IP_UP, None, "01 00 00 00"),
+    (RelativeMoveType.PULSES_DOWN, 0x1234, "02 34 12 00"),
+    (RelativeMoveType.PULSES_UP, 0xFFFF, "03 FF FF 00"),
+    (RelativeMoveType.TIMED_DOWN, 25, "04 19 00 00"),
+    (RelativeMoveType.TIMED_UP, 256, "05 00 01 00"),
+])
+@pytest.mark.asyncio
+async def test_st30_move_payloads(mode, value, payload):
+    assert _encode_move_data(mode, value) == bytes.fromhex(payload)
+    async with open_query_peer() as (api, reader, _):
+        verified = VerifiedMove(MOTOR, mode, value)
+        if isinstance(mode, MoveType):
+            command = Command.CTRL_MOVETO
+            receipt = await api.move(MOTOR, move_type=mode, value=value, verified=verified)
+            header = bytes.fromhex("FC F0 FD 00 00 02 91 86 F9")
+        else:
+            command = Command.CTRL_MOVEOF
+            receipt = await api.relative_move(MOTOR, move_type=mode, value=value, verified=verified)
+            header = bytes.fromhex("FB F0 FD 00 00 02 91 86 F9")
+        body = header + bytes(byte ^ 0xFF for byte in bytes.fromhex(payload))
+        expected = body + sum(body).to_bytes(2, "big")
+        assert await asyncio.wait_for(reader.readexactly(len(expected)), 1.0) == expected
+        assert (receipt.motor, receipt.command, receipt.connection_generation) == (
+            MOTOR, command, api.connection_generation,
+        )
+
+
 def test_query_address_encoding():
     fixture = bytes.fromhex("F3 F4 FD 00 00 A5 F8 A0 F9 06 1A")
     for address in ("0x65f07", 417543):
         assert build_query(Command.GET_MOTOR_POSITION, address, 0xA5) == fixture
+    assert SdnApi.somfy_msg(src_addr=0xA5, dest_addr=0x065F07, cmd=Command.GET_MOTOR_POSITION) == fixture
+    for legacy_encoder in (sdn_msg, SdnApi.SdnMsg):
+        assert legacy_encoder(source_address=0xA5, destination_address=0x065F07,
+                              command=Command.GET_MOTOR_POSITION) == fixture
 
 
 @asynccontextmanager
@@ -101,7 +142,19 @@ async def test_invalid_and_deferred_moves_write_nothing():
             await api.relative_move(MOTOR, value=20)
         for relative_mode in RelativeMoveType:
             with pytest.raises(SdnValidationError, match="not enabled"):
-                await api.relative_move(MOTOR, move_type=relative_mode)
+                value = None if relative_mode in (RelativeMoveType.NEXT_IP_DOWN, RelativeMoveType.NEXT_IP_UP) else 20
+                await api.relative_move(MOTOR, move_type=relative_mode, value=value)
+        with pytest.raises(SdnValidationError, match="preset index"):
+            await api.move(MOTOR, move_type=MoveType.IP, value=17)
+        with pytest.raises(SdnValidationError, match="relative move value"):
+            await api.relative_move(MOTOR, move_type=RelativeMoveType.TIMED_UP, value=0x10000)
+        for approval in (
+            VerifiedMove(MOTOR + 1, MoveType.PULSES, 20),
+            VerifiedMove(MOTOR, RelativeMoveType.PULSES_UP, 20),
+            VerifiedMove(MOTOR, MoveType.PULSES, 21),
+        ):
+            with pytest.raises(SdnValidationError, match="not enabled"):
+                await api.move(MOTOR, move_type=MoveType.PULSES, value=20, verified=approval)
         with pytest.raises(asyncio.TimeoutError):
             await asyncio.wait_for(reader.read(1), 0.05)
 
