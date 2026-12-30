@@ -11,6 +11,7 @@ from curtain_control_app.sdn_api import (
     RelativeMoveType,
     SdnApi,
     SdnFeedbackEvent,
+    SdnFrameEvent,
     SdnTimeoutError,
     SdnTransportError,
     SdnValidationError,
@@ -19,10 +20,11 @@ from curtain_control_app.sdn_api import (
 
 
 MOTOR = 0x06796E
-POSITION_REQUEST = bytes.fromhex("F3 F4 FD 00 00 01 91 86 F9 04 F5")
-STATUS_REQUEST = bytes.fromhex("F1 F4 FD 00 00 01 91 86 F9 04 F3")
+POSITION_REQUEST = bytes.fromhex("F3 F4 FD 00 00 02 91 86 F9 04 F6")
+STATUS_REQUEST = bytes.fromhex("F1 F4 FD 00 00 02 91 86 F9 04 F4")
 POSITION_REPORT = bytes.fromhex("F2 EF DF 91 86 F9 00 00 01 51 F4 9C 00 EF 07 A1")
-OTHER_DESTINATION = bytes.fromhex("F2 EF DF 91 86 F9 00 00 02 51 F4 9C 00 EF 07 A2")
+OTHER_MOTOR = bytes.fromhex("F2 EF DF 90 86 F9 00 00 02 51 F4 9C 00 EF 07 A1")
+UNSUPPORTED_NODE_FRAME = bytes.fromhex("CC F4 EE 00 00 02 91 86 F9 04 C0")
 STATUS_REPORT = bytes.fromhex("F0 F0 DF 91 86 F9 00 00 01 FD 00 FF FF 07 CB")
 
 
@@ -62,9 +64,9 @@ async def read_feedback(events):
 async def test_move_and_stop_write_exact_frames_without_waiting_for_feedback():
     async with open_query_peer() as (api, reader, _):
         for move_type, wire in (
-            (None, "FC F0 FD 00 00 01 91 86 F9 FB DE FF FF 08 D1"),
-            (MoveType.UP_LIMIT, "FC F0 FD 00 00 01 91 86 F9 FE FF FF FF 08 F5"),
-            (MoveType.DOWN_LIMIT, "FC F0 FD 00 00 01 91 86 F9 FF FF FF FF 08 F6"),
+            (None, "FC F0 FD 00 00 02 91 86 F9 FB DE FF FF 08 D2"),
+            (MoveType.UP_LIMIT, "FC F0 FD 00 00 02 91 86 F9 FE FF FF FF 08 F6"),
+            (MoveType.DOWN_LIMIT, "FC F0 FD 00 00 02 91 86 F9 FF FF FF FF 08 F7"),
         ):
             if move_type is None:
                 receipt = await api.move("0x6796e", value=33)
@@ -77,7 +79,7 @@ async def test_move_and_stop_write_exact_frames_without_waiting_for_feedback():
             )
         receipt = await api.stop(MOTOR)
         assert await asyncio.wait_for(reader.readexactly(12), 1.0) == bytes.fromhex(
-            "FD F3 FD 00 00 01 91 86 F9 FF 05 FD"
+            "FD F3 FD 00 00 02 91 86 F9 FF 05 FE"
         )
         assert receipt.command == Command.CTRL_STOP
 
@@ -107,12 +109,12 @@ async def test_invalid_and_deferred_moves_write_nothing():
 @pytest.mark.asyncio
 async def test_wink_sends_one_addressed_frame_with_no_data():
     async with open_query_peer() as (api, reader, _):
-        for address in (0, 1, "0xFFFFFF"):
+        for address in (0, 2, "0xFFFFFF"):
             with pytest.raises(SdnValidationError):
                 await api.wink(address)
         receipt = await api.wink("0x067944")
         assert await asyncio.wait_for(reader.readexactly(11), 1.0) == bytes.fromhex(
-            "FA F4 FD 00 00 01 BB 86 F9 05 26"
+            "FA F4 FD 00 00 02 BB 86 F9 05 27"
         )
         assert (receipt.motor, receipt.command, receipt.connection_generation) == (
             0x067944, Command.CTRL_WINK, api.connection_generation,
@@ -126,7 +128,7 @@ async def test_wink_sends_one_addressed_frame_with_no_data():
     (STATUS_REPORT, ("--confirm-motion", "--move-percent", "33"), 1, b""),
     (bytes.fromhex("F0 F0 DF 91 86 F9 00 00 01 FF 00 FF FF 07 CD"),
      ("--confirm-motion", "--move-percent", "33"), 0,
-     bytes.fromhex("FC F0 FD 00 00 01 91 86 F9 FB DE FF FF 08 D1")),
+     bytes.fromhex("FC F0 FD 00 00 02 91 86 F9 FB DE FF FF 08 D2")),
 ])
 @pytest.mark.asyncio
 async def test_cli_is_read_only_unless_approved_and_stopped(status_report, move_args, expected_exit, expected_tx):
@@ -168,10 +170,19 @@ async def test_position_and_status_over_loopback():
         status_query = asyncio.create_task(api.get_status(MOTOR, timeout=2.0))
         try:
             assert await asyncio.wait_for(reader.readexactly(11), 1.0) == POSITION_REQUEST
-            writer.write(OTHER_DESTINATION)
+            writer.write(UNSUPPORTED_NODE_FRAME)
+            await writer.drain()
+            raw_event = await asyncio.wait_for(events.get(), 1.0)
+            assert isinstance(raw_event, SdnFrameEvent)
+            assert raw_event.frame.raw == UNSUPPORTED_NODE_FRAME
+            assert raw_event.frame.source_address is None and raw_event.frame.destination_address is None
+            assert not position_query.done()
+
+            writer.write(OTHER_MOTOR)
             await writer.drain()
             unsolicited = await read_feedback(events)
             assert unsolicited.source == "unsolicited"
+            assert unsolicited.address == 0x06796F
             assert not position_query.done()
 
             writer.write(POSITION_REPORT[:6])
@@ -182,6 +193,9 @@ async def test_position_and_status_over_loopback():
             assert position.address == MOTOR
             assert (position.pulse_count, position.position_percent, position.ip_index) == (0x0BAE, 99, 16)
             assert position.source == "query"
+            raw_event = await asyncio.wait_for(events.get(), 1.0)
+            assert isinstance(raw_event, SdnFrameEvent)
+            assert raw_event.frame.destination_address == 0x000001
             assert (await read_feedback(events)).identity == position.identity
 
             assert await asyncio.wait_for(reader.readexactly(11), 1.0) == STATUS_REQUEST

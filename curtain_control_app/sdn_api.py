@@ -27,7 +27,6 @@ CONTROLLER_ADDRESS = 0x000002
 ACK_MASK, EXT_MASK, LEN_MASK = 0x80, 0x40, 0x3F  # assumption recorded in implementation report
 REQUEST_NODE_TYPE = 0x02  # JavaScript ST30 device byte (master -> ST30)
 REPLY_NODE_TYPE = 0x20  # ST30 -> master (high nibble source type)
-KNOWN_NODE_BYTES = (REQUEST_NODE_TYPE, REPLY_NODE_TYPE)
 
 
 class Command(IntEnum):
@@ -183,8 +182,6 @@ def _decode_fields(raw: bytes) -> dict:
     if length_byte & LEN_MASK != size:
         raise SdnFrameError("declared length does not match frame size")
     node_byte = ~raw[2] & 0xFF
-    if node_byte not in KNOWN_NODE_BYTES:
-        raise SdnFrameError("unsupported node type")
     checksum = (raw[size - 2] << 8) | raw[size - 1]
     if sum(raw[: size - 2]) & 0xFFFF != checksum:
         raise SdnFrameError("checksum mismatch")
@@ -192,9 +189,11 @@ def _decode_fields(raw: bytes) -> dict:
         # Captured ST30 replies swap the request's two encoded address fields.
         source = int.from_bytes(raw[3:6], "little") ^ MAX_ADDRESS
         destination = int.from_bytes(raw[6:9], "big")
-    else:
+    elif node_byte == REQUEST_NODE_TYPE:
         source = int.from_bytes(raw[3:6], "big")
         destination = int.from_bytes(raw[6:9], "little") ^ MAX_ADDRESS
+    else:
+        source = destination = None
     return {
         "command": ~raw[0] & 0xFF,
         "ack_requested": bool(length_byte & ACK_MASK),
@@ -213,8 +212,8 @@ class SdnFrame(BaseModel):
     command: int = Field(ge=0, le=0xFF)
     ack_requested: bool = False
     node_type: int = Field(ge=0, le=0xFF)
-    source_address: int = Field(ge=0, le=MAX_ADDRESS)
-    destination_address: int = Field(ge=0, le=MAX_ADDRESS)
+    source_address: int | None = Field(ge=0, le=MAX_ADDRESS)
+    destination_address: int | None = Field(ge=0, le=MAX_ADDRESS)
     payload: bytes
     checksum: int = Field(ge=0, le=0xFFFF)
     received_at: datetime
@@ -304,8 +303,7 @@ class FrameParser:
                 break
             length_byte = ~buf[pos + 1] & 0xFF
             length = length_byte & LEN_MASK
-            if (length_byte & EXT_MASK or not MSG_OVERHEAD <= length <= MAX_FRAME_LENGTH
-                    or (~buf[pos + 2] & 0xFF) not in KNOWN_NODE_BYTES):
+            if length_byte & EXT_MASK or not MSG_OVERHEAD <= length <= MAX_FRAME_LENGTH:
                 pos += 1
                 continue
             if len(buf) - pos < length:
@@ -372,6 +370,8 @@ class MotorFeedback(BaseModel):
 def decode_feedback(frame: SdnFrame, *, source: Literal["query", "unsolicited"],
                     connection_generation: int, frame_sequence: int) -> Optional[MotorFeedback]:
     """Decode a supported position/status report; other frames yield None. Invalid payloads raise SdnFrameError."""
+    if frame.node_type != REPLY_NODE_TYPE or frame.source_address is None:
+        return None
     common = dict(address=frame.source_address, received_at=frame.received_at,
                   received_monotonic=frame.received_monotonic, source=source,
                   connection_generation=connection_generation, frame_sequence=frame_sequence)
@@ -538,7 +538,6 @@ class SdnApi:
         waiter = self._waiter
         matched = (waiter is not None and not waiter.future.done() and frame.command == waiter.expected
                    and frame.source_address == waiter.address and frame.node_type == REPLY_NODE_TYPE
-                   and frame.destination_address == CONTROLLER_ADDRESS
                    and waiter.generation == self._generation)
         try:
             feedback = decode_feedback(frame, source="query" if matched else "unsolicited",

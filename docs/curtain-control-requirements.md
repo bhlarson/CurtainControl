@@ -579,7 +579,7 @@ The selected mode is immutable for the lifetime of an `SdnApi` instance. Changin
 
 Initial functionality is open, close, stop, percentage positioning, position query, and status query. Jog, lock/unlock, count position, incremental movement, wink, and other setup commands are later extensions, each requiring a verified payload, capability check, and tests before being enabled.
 
-Default serial settings are 4800 baud, 8 data bits, odd parity, one stop bit; controller source address is `0x000001`. The frame layout, byte inversion, address order, checksum, group-addressing convention, and command payloads are defined in [SDN protocol](#sdn-protocol) and [SdnMsg requirements and dependencies](#sdnmsg-requirements-and-dependencies). Preserve the JavaScript encoder's uncomplemented, most-significant-byte-first source address because migration compatibility is controlling. Do not copy its defective receive parser or use previously illustrative packets as authoritative fixtures.
+Default serial settings are 4800 baud, 8 data bits, odd parity, one stop bit; SdnApi's controller source address is `0x000002`. The frame layout, byte inversion, address order, checksum, group-addressing convention, and command payloads are defined in [SDN protocol](#sdn-protocol) and [SdnMsg requirements and dependencies](#sdnmsg-requirements-and-dependencies). Preserve the JavaScript encoder's uncomplemented, most-significant-byte-first source address because migration compatibility is controlling. Do not copy its defective receive parser or use previously illustrative packets as authoritative fixtures.
 
 For the initial non-tilting ST30/Sonesse profile, movement payloads use `[move_type, value_low, value_high, 0]` and stop uses `[0]`. Exact profile behavior and response-address semantics shall be confirmed by golden-frame tests and the opt-in real-hardware tests before other commands are enabled.
 
@@ -591,7 +591,7 @@ Handle fragmented/coalesced frames, leading noise, invalid length/checksum, and 
 
 The encoder shall preserve the existing program's routine movement operations and reproduce JavaScript `SomfyMsg` for the exercised motor/group open and close frame fields when they conflict with the supplied Somfy protocol documents:
 
-- SDN device type `ST30` (`0x02`) and source address `0x000001` unless made configurable later.
+- SDN device type `ST30` (`0x02`) and fixed controller source address `0x000002`.
 - JavaScript-compatible 24-bit addressing: source is most-significant-byte first and not complemented; destination is least-significant-byte first and complemented. Group requests place the GroupID in `SOURCE@` and `000000` in `DEST@`.
 - Initial commands: move-to, stop, motor position query, and motor status query. Other legacy command IDs are reference material for later extensions.
 - Initial movement modes: down limit, up limit, and percent. Incremental/count positioning is deferred.
@@ -1583,7 +1583,7 @@ Use extra="forbid", validated defaults, and validated replacement objects for st
 | `MovementRequest` | Controller-ready position or stop request containing resolved motor/member addresses, optional proven group address, strict percentage, target revision/correlation, and capability snapshot. It contains no web/Alexa/schedule policy. |
 | `MotorState` | Motor ID, reported percentage and motion, independent position/status observation times and validity, communication health, connection generation, optional motor fault, optional estimated percentage, active target percentage, active operation ID, and controller session ID. |
 | `Operation` | UUID, action (`position` or `stop`), target motor/group, per-member revision and outcome where applicable, optional requested percentage, status, creation/transmission/deadline/completion times, retry count, verification error, and controller session ID. |
-| `SdnFrame` | Raw bytes, command/device identifiers, source/destination addresses, payload, checksum, and receipt time. Decode and check raw bytes before exposing a validated frame. |
+| `SdnFrame` | Raw bytes, command/device identifiers, source/destination addresses when their encoding is known, payload, checksum, and receipt time. Validate raw bytes before exposing a frame. Unknown node types are observable as raw frames, not decoded motor feedback. |
 | `MotorFeedback` | Motor address, decoded position and/or supported status, actual receipt timestamp and monotonic time, source (`query` or `unsolicited`), connection generation, and frame sequence. Defined in `sdn_api.py`; this preserves observation metadata across the protocol boundary. |
 | `WeatherSnapshot` | Sensor session/revision, source/station provenance, timestamped typed measurements and units, retrieval time, expiry, provider health/error, and explicit unavailable fields. It contains no target/action decision. |
 | `SdnTraceEvent` | Trace-relative monotonic timestamp, direction (`tx`/`rx`), raw bytes, chunk boundary, backend (`real`/`simulated`), session/connection identity, optional decoded frame identity, and request correlation. Raw bytes remain authoritative. |

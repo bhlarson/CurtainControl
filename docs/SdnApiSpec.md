@@ -17,7 +17,7 @@ When constructing a private SdnApi address type, accept a string with the `0x` p
 
 | Session and control signature | Result or behavior |
 | --- | --- |
-| `__init__(address: str, port: int)` | Validate the ser2net endpoint without opening a socket. The gateway IP address is distinct from the fixed, legacy SDN controller source `0x000001`. Bus timing and deadlines are internal, not constructor inputs. |
+| `__init__(address: str, port: int)` | Validate the ser2net endpoint without opening a socket. The gateway IP address is distinct from the fixed SdnApi controller source `0x000002`. Bus timing and deadlines are internal, not constructor inputs. |
 | `start()` | `None`; open the TCP connection and start one receive task. |
 | `close()` | `None`; cancel pending requests and close the TCP connection within the backend deadline. This is not a motor stop. |
 | `reconnect()` | `None`; start a new connection generation, mark old observations stale, and do not replay writes. |
@@ -30,6 +30,8 @@ When constructing a private SdnApi address type, accept a string with the `0x` p
 | `wink(motor: MotorAddress)` | `DispatchReceipt`; [`CTRL_WINK` (`0x05`)](#physical-identification-ctrl_wink-0x05) identifies one motor by moving it. |
 
 `DispatchReceipt` reports transmission and, only when implemented and requested, acknowledgment. Neither confirms that motion finished. CurtainController resolves group membership, decides policy, and verifies every motor. Use a native group frame only for a verified group and uniform command; otherwise Controller dispatches individual motor commands. Do not send group queries.
+
+SdnApi does not query motion status or require a cached status before sending an approved `move()`, `relative_move()`, or `wink()` request. Dispatch depends on request validity, device capability, and a usable link, not on a `stopped` report. This does not override device faults or CurtainController safety policy, and a transmission receipt is not proof that the device accepted or executed the command.
 
 #### Absolute and relative moves
 
@@ -122,7 +124,7 @@ The Sonesse profile's command catalog is not proof of device support. Keep ILTv2
 
 Receive methods consume events from the same receive task used for query replies. They do not issue a request or read the backend independently. Stream iterators release their subscriptions when closed. One-shot subscribers shall close their handles explicitly. A subscription's capacity is positive and bounded; overflow or reconnect reports a `StreamGap` instead of silently implying continuous observation.
 
-The receive task processes all SDN traffic received from ser2net without filtering by destination address. Validate framing, length, and checksum before interpreting a message. Decode supported messages whether solicited or unsolicited, and expose structurally valid but unsupported messages as raw frame events without inferring device state. Preserve source and destination addresses when known. Subscription selection limits what an individual consumer receives, not what the receive task processes. Passively observed traffic never triggers retransmission.
+The receive task processes structurally valid SDN frames from ser2net without filtering by destination address. Validate framing, length, and checksum before interpreting a message. Decode supported messages whether solicited or unsolicited, and expose structurally valid but unsupported messages as raw frame events without inferring device state. For a node type whose address encoding is unknown, retain the raw bytes and leave the decoded addresses unset. Subscription selection limits what an individual consumer receives, not what the receive task processes. Passively observed traffic never triggers retransmission.
 
 | Fixed signature | Result |
 | --- | --- |
@@ -155,7 +157,7 @@ Do not retransmit an observed keypad command already on the bus. DCT-connected b
 
 Use the [Sonesse 30 RS485 profile](../Documents/sonesse-30-rs485_profile.pdf) for device command/DATA definitions and the [system SDN protocol contract](curtain-control-requirements.md#sdn-protocol) for the common header. Where the sources conflict, the byte sequence produced by [JavaScript `SomfyMsg`](../sdn-protocol.js#L176) is authoritative for the legacy compatibility profile. Do not use the legacy receive parser as a format reference. Conflicting command names or IDs without a verified encoder/capture remain disabled rather than inferring a wire action from the name alone.
 
-The the source address of the serial-port controller is [`srcAddr = 0x01`](../sdn-protocol.js#L42). For point-to-point requests, SdnApi uses the same fixed 24-bit SDN source `0x000001`, transmitted as `00 00 01`. This is the controller's bus address, not the ser2net IP address. Native group control uses the group ID in the source field instead.
+The legacy JavaScript controller uses [`srcAddr = 0x01`](../sdn-protocol.js#L42). SdnApi instead uses the fixed 24-bit source `0x000002`, transmitted as `00 00 02`, to avoid the Basement switch's address. The address must be unused by any other device on the test bus. This is not the ser2net IP address. Native group control uses the group ID in the source field instead.
 
 The UART runs at 4800 baud, half-duplex: one start bit (`0`), eight data bits sent bit 0 first, odd parity, and one stop bit (`1`). UART bit order is separate from the order of bytes in multi-byte fields. A message has no delimiter byte: use the validated length, checksum, and idle/timing requirements. Let `L` be total frame bytes including the checksum and `D` be DATA bytes: `L = 11 + D`, `0 <= D <= 21` in the current contract.
 
@@ -177,6 +179,7 @@ This reference encoder assumes validated addresses, a supported command, and at 
 
 ```python
 CONTROLLER_ADDRESS = 0x02
+ST30 = 0x02
 
 def somfy_msg(src_addr: int, dest_addr: int, cmd: int, msg_data: bytes) -> bytes:
     frame = bytearray(11 + len(msg_data))
@@ -192,7 +195,7 @@ def somfy_msg(src_addr: int, dest_addr: int, cmd: int, msg_data: bytes) -> bytes
 
 
 request = somfy_msg(CONTROLLER_ADDRESS, 0x06796E, 0x0C, b"")
-assert request == bytes.fromhex("F3 F4 FD 00 00 01 91 86 F9 04 F5")
+assert request == bytes.fromhex("F3 F4 FD 00 00 02 91 86 F9 04 F6")
 ```
 
 ## Use
@@ -207,7 +210,7 @@ sdn = SdnApi(gateway_host, gateway_port)
 
 The [SDN command-line script](../scripts/sdn_api.py) reads position and status by default. On a separately approved motion rig, `--move-percent` with `--confirm-motion` requests one absolute percentage command. The script reports transmission, not movement completion. Both modes require `--confirm-legacy-source-unused`. Use `python -m scripts.sdn_api --help` to inspect the options without opening a connection. The existing script still requires `stopped` before dispatch; the revised preflight below has not yet been implemented.
 
-The [read-only example](../examples/sdn_read_only.py) queries position and status for [Sunroom SE1](../curtains.yaml#L72), address `0x067944`.:
+The [read-only example](../examples/sdn_read_only.py) queries position and status for [Sunroom SE1](../curtains.yaml#L72), address `0x067944`:
 
 ```text
 python -m examples.sdn_read_only --host 192.168.1.89 --port 2000 --confirm-read-only-rig --confirm-legacy-source-unused
@@ -219,10 +222,10 @@ The example sends no movement or configuration command. A successful JSON respon
 
 The [hardware tests](../tests/test_sdn_queries.py) use only a live ser2net server and default to `192.168.1.89:2000`. They skip unless explicitly enabled. Before enabling them, confirm exclusive gateway access, verify the serial settings, and approve the endpoint and selected motors. `CURTAINCONTROL_SDN_HOST` and `CURTAINCONTROL_SDN_PORT` override the endpoint. The separate read-only smoke test defaults to [Sunroom SE3](../curtains.yaml#L90) (`0x06796E`); `CURTAINCONTROL_SDN_MOTOR` changes only that smoke test, not the fixed Sunroom cases below.
 
-From PowerShell, only if the fixed source `0x000001` is verified unused on that bus. `CURTAINCONTROL_SDN_CONTROLLER` confirms the fixed address; it does not override it:
+From PowerShell, only if the fixed source `0x000002` is verified unused on that bus. `CURTAINCONTROL_SDN_CONTROLLER` confirms the fixed address; it does not override it:
 
 ```powershell
-$env:CURTAINCONTROL_SDN_CONTROLLER = '0x000001'
+$env:CURTAINCONTROL_SDN_CONTROLLER = '0x000002'
 $env:CURTAINCONTROL_LIVE_SDN = '1'
 try {
 	python -m pytest tests/test_sdn_queries.py -m 'hardware and not motion' -k sunroom -v -s
@@ -252,7 +255,7 @@ Use [Sunroom SE1](../curtains.yaml#L72) (`0x067944`) and [Sunroom SE2](../curtai
 
 Run one approved motor at a time with `-m 'hardware and motion'`. Set `CURTAINCONTROL_SDN_MOTION_MOTOR` to its exact address, `CURTAINCONTROL_SDN_SAFE_MIN` and `CURTAINCONTROL_SDN_SAFE_MAX` to the verified travel envelope, and `CURTAINCONTROL_SDN_POSITION_TOLERANCE` to the tolerance in percentage points. If the rig requires a different per-leg deadline, set `CURTAINCONTROL_SDN_TRAVEL_TIMEOUT` to a positive finite number of seconds. Wink also requires `CURTAINCONTROL_SDN_WINK_VERIFIED=1` and an interactive observer (`-s`).
 
-For cases 5 through 8, `stopped` is not a dispatch precondition. Require fresh addressed status and do not dispatch on missing feedback, `blocked`, or `locked`. If the motor is already moving, the verified motor profile and approved rig procedure must permit the requested command during motion. The existing hardware tests still check for `stopped` before dispatch; this specification change does not alter the executable tests.
+For cases 5 through 8, do not poll motion status or wait for `stopped` before requesting an otherwise approved command. This removes the status check, not the rig preflight: verify that travel is unobstructed, resolve any known fault or lockout before live motion, and do not override device protections. The existing hardware tests still check for `stopped` before dispatch; this specification change does not alter the executable tests.
 
 For cases 7 and 8, if the motor already reads 66%, that run cannot demonstrate a position change. After each move, require fresh addressed position and `stopped` status within the approved deadline and position tolerance. Report a timeout, fault, or uncertain transmission explicitly. Do not send a blind restore command after a fault or loss of feedback; report the last verified position and leave recovery to the operator.
 
