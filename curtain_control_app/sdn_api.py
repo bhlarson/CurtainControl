@@ -43,6 +43,16 @@ class Command(IntEnum):
     ACK = 0x7F
 
 
+class MomentaryMoveType(IntEnum):
+    DOWN_DIRECTION = 0x00
+    UP_DIRECTION = 0x01
+    CANCEL_ADJUSTEMENT = 0x02
+
+class MomentaryMoveSpeed(IntEnum):
+    USE_UP_SPEED = 0x00
+    USE_DOWN_SPEED = 0x01
+    USE_SLOW_SPEED = 0x02
+
 class MoveType(IntEnum):
     DOWN_LIMIT = 0x00
     UP_LIMIT = 0x01
@@ -104,10 +114,11 @@ def sdn_msg(source_address: int, destination_address: int, command: int,
     """Compatibility entry point for the canonical outbound encoder."""
     return SdnApi.somfy_msg(source_address, destination_address, command, message_data)
 
+def move_momentary_data(direction: MomentaryMoveType, duration: int, speed: MomentaryMoveSpeed) -> bytes:
+    return bytes((int(direction), duration & 0xFF, int(speed)))
 
 def move_data(move: MoveType | RelativeMoveType, value: int = 0) -> bytes:
-    return bytes((int(move), value & 0xFF, (value >> 8) & 0xFF, 0))
-
+    return bytes((int(move), value & 0xFF, (value >> 8) & 0xFF, 0x00))
 
 def _encode_move_data(move_type: MoveType | RelativeMoveType, value: int | None) -> bytes:
     if isinstance(move_type, MoveType):
@@ -450,6 +461,11 @@ class SdnApi:
     encode_request = staticmethod(encode_request)
 
     @staticmethod
+    def compute_checksum(frame: bytes) -> int:
+        """Return the computed checksum for the given frame."""
+        return sum(frame[: len(frame) - 2]) & 0xFFFF
+
+    @staticmethod
     def somfy_msg(src_addr: int, dest_addr: int, cmd: int,
                   msg_data: bytes | bytearray | memoryview = b"") -> bytes:
         """Encode one validated request in the JavaScript SomfyMsg wire format."""
@@ -469,13 +485,21 @@ class SdnApi:
 
         length = MSG_OVERHEAD + len(data)
         frame = bytearray(length)
+
+        # Header
         frame[0] = ~cmd & 0xFF
         frame[1] = ~length & 0xFF
         frame[2] = ~REQUEST_NODE_TYPE & 0xFF
-        frame[3:6] = source.to_bytes(3, "big")  # JavaScript: MSB first, not complemented
+
+        # Addresses
+        frame[3:6] = bytes(~b & 0xFF for b in src_addr.to_bytes(3, "little"))
         frame[6:9] = bytes(~b & 0xFF for b in destination.to_bytes(3, "little"))
+
+        # Data
         for index, byte in enumerate(data):
             frame[9 + index] = ~byte & 0xFF
+
+        # Checksum
         checksum = sum(frame[: length - 2]) & 0xFFFF
         frame[length - 2] = checksum >> 8
         frame[length - 1] = checksum & 0xFF
@@ -680,21 +704,33 @@ class SdnApi:
             self._release_bus()
         return sent
 
-    async def _dispatch_motor(self, motor: int, command: Command, data: bytes) -> DispatchReceipt:
-        if motor == CONTROLLER_ADDRESS:
-            raise SdnValidationError("controller and motor SDN addresses must differ")
+    async def _dispatch_frame(self, motor: int, command: Command, frame: bytes) -> DispatchReceipt:
         generation = self._generation
-        await self._send_frames([SdnApi.somfy_msg(CONTROLLER_ADDRESS, motor, command, data)])
+        await self._send_frames([frame])
         return DispatchReceipt(motor, command, generation)
 
-    async def move(self, target: int | str, *, move_type: MoveType = MoveType.PERCENT,
-                   value: int | None = None, verified: VerifiedMove | None = None) -> DispatchReceipt:
+    async def _dispatch_motor(self, motor: int, command: Command, data: bytes) -> DispatchReceipt:
+        frame = SdnApi.somfy_msg(CONTROLLER_ADDRESS, motor, command, data)
+        return await self._dispatch_frame(motor, command, frame)
+
+    async def move_momentary(self, target: int | str, 
+                             direction: MomentaryMoveType = MomentaryMoveType.DOWN_DIRECTION,
+                             duration: int = 100, # 10* milliseconds
+                             speed: MomentaryMoveSpeed = MomentaryMoveSpeed.USE_UP_SPEED) -> DispatchReceipt:
+        motor = _motor_address(target)
+        data = move_momentary_data(direction, duration, speed)
+        frame = SdnApi.somfy_msg(CONTROLLER_ADDRESS, motor, Command.CTRL_MOVE, data)
+        return await self._dispatch_frame(motor, Command.CTRL_MOVE, frame)
+
+    async def move(self, target: int | str, 
+                   move_type: MoveType = MoveType.PULSES,
+                   value: int = 0) -> DispatchReceipt:
         motor = _motor_address(target)
         if not isinstance(move_type, MoveType):
             raise SdnValidationError("move_type must be a MoveType")
-        data = _encode_move_data(move_type, value)
-
-        return await self._dispatch_motor(motor, Command.CTRL_MOVETO, data)
+        data = move_data(move_type, value)
+        frame = SdnApi.somfy_msg(CONTROLLER_ADDRESS, motor, Command.CTRL_MOVETO, data)
+        return await self._dispatch_frame(motor, Command.CTRL_MOVETO, frame)
 
     async def relative_move(self, target: int | str, *,
                             move_type: RelativeMoveType = RelativeMoveType.PULSES_DOWN,
@@ -711,7 +747,9 @@ class SdnApi:
 
     async def wink(self, motor: int | str) -> DispatchReceipt:
         """Dispatch physical identification for one approved ST30 motor."""
-        return await self._dispatch_motor(_motor_address(motor), Command.CTRL_WINK, b"")
+        address = _motor_address(motor)
+        frame = SdnApi.somfy_msg(CONTROLLER_ADDRESS, address, Command.CTRL_WINK, b"")
+        return await self._dispatch_frame(address, Command.CTRL_WINK, frame)
 
     async def _query(self, command: Command, expected: Command, address: int | str, timeout: float) -> MotorFeedback:
         motor = _motor_address(address)

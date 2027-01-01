@@ -79,6 +79,27 @@ async def main(args: argparse.Namespace) -> int:
 
             wink_status = await api.wink(motor)
 
+            receipt = await api.move(motor, move_type=MoveType.DOWN_LIMIT)
+
+            # module.exports.DownLimit = function (destAddr) {
+            #     var moveData = module.exports.MoveData(module.exports.MoveEnum.DownLimit, 0);
+            #     return module.exports.SomfyMsg(srcAddr, destAddr, module.exports.CommandEnum.CTRL_MOVETO, moveData);
+            # };
+
+            # module.exports.DownLimitGroup = function (groupAddr) {
+            #     var moveData = module.exports.MoveData(module.exports.MoveEnum.DownLimit, 0);
+            #     return module.exports.SomfyMsg(groupAddr, 0x0, module.exports.CommandEnum.CTRL_MOVETO, moveData);
+            # };
+
+            # module.exports.UpLimit = function (destAddr) {
+            #     var moveData = module.exports.MoveData(module.exports.MoveEnum.UpLimit, 0);
+            #     return module.exports.SomfyMsg(srcAddr, destAddr, module.exports.CommandEnum.CTRL_MOVETO, moveData);
+            # };
+
+            receipt = await api.move(motor, value=args.move, move_type= MoveType.PULSES)
+            print(f"Sent {receipt.command.name} to 0x{receipt.motor:06X}; movement not verified")
+
+
             if args.move is not None:
                 receipt = await api.move(motor, value=args.move, move_type= MoveType.PULSES)
                 print(f"Sent {receipt.command.name} to 0x{receipt.motor:06X}; movement not verified")
